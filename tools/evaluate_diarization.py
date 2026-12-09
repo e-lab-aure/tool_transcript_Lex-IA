@@ -73,7 +73,12 @@ def main():
     parser.add_argument("exports", type=Path, nargs="+", help="Exports JSON à comparer")
     parser.add_argument("--start", type=float, default=0, help="Début de la fenêtre en secondes")
     parser.add_argument("--end", type=float, help="Fin de la fenêtre en secondes")
-    parser.add_argument("--edited", action="store_true", help="Évalue les passages du lecteur après correction")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--edited", dest="field", action="store_const", const="segments",
+                      help="Évalue les passages du lecteur après correction")
+    mode.add_argument("--raw", dest="field", action="store_const", const="diarization_raw_turns",
+                      help="Évalue les tours bruts du modèle, avec les chevauchements")
+    parser.set_defaults(field="diarization_turns")
     parser.add_argument("--correction-seconds", type=float, action="append", metavar="S",
                         help="Temps manuel mesuré. Répéter une fois par export, dans le même ordre")
     args = parser.parse_args()
@@ -92,12 +97,11 @@ def main():
         if end <= start:
             raise ValueError("La fenêtre d’évaluation est vide.")
 
-        field = "segments" if args.edited else "diarization_turns"
         for index, path in enumerate(args.exports):
             data = read_json(path)
-            if not args.edited and not data.get("diarized", bool(data.get("diarization_turns"))):
+            if args.field != "segments" and not data.get("diarized", bool(data.get(args.field))):
                 raise ValueError(f"{path} ne contient aucun tour de diarisation. Utilisez un export diarizé ou --edited.")
-            result = compare(reference, annotation(data, field), Segment(start, end))
+            result = compare(reference, annotation(data, args.field), Segment(start, end))
             row = (
                 f"{path.name} | voix {result['detected']}/{result['expected']} "
                 f"| DER {result['der']:.1f} % | confusion {result['confusion']:.2f} s "

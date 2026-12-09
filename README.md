@@ -5,16 +5,22 @@ LEX-IA transcrit des enregistrements et des vidéos YouTube sur un ordinateur é
 ## Premiers pas
 
 1. Lance `tray.bat`. Quand l’icône près de l’horloge devient verte, double-clique dessus pour ouvrir LEX-IA.
-2. Choisis **Transcrire un lien** pour une vidéo YouTube, **Transcrire un fichier** pour un enregistrement local ou **Télécharger une vidéo** pour récupérer un MP4.
+2. Colle un lien YouTube ou dépose un fichier dans la même zone, puis clique sur **Transcrire**. **Télécharger la vidéo** utilise le lien déjà saisi pour récupérer un MP4.
 3. Une fois la transcription prête, choisis **Relire et corriger** pour modifier le texte en écoutant l’audio. Tu peux aussi exporter directement depuis le résultat.
 
 Pour un entretien dont tu connais les participants, coche **Distinguer les personnes qui parlent** et indique le **Nombre exact**. Pour une vidéo où tu connais seulement la limite, utilise **Nombre maximal**. Sinon, garde **Autodétection**.
+
+Pour un extrait, ouvre **Choisir un extrait** près de la source. Saisis par
+exemple `12:30` pour commencer à 12 minutes 30 secondes. Laisse la fin vide pour
+aller jusqu’à la fin du média. Les repères du lecteur et des sous-titres sont
+comptés depuis le début de l’extrait. Le JSON conserve aussi sa position dans la source.
+Clique sur **Revenir au média entier** pour enlever les repères.
 
 ## Prérequis
 - Windows x64 et Python 3.12 avec le lanceur `py.exe`
 - GPU NVIDIA avec pilote compatible CUDA 12.8, bibliothèques CUDA 12 et cuDNN 9 accessibles à CTranslate2
 - ffmpeg dans le PATH
-- Git (pour l'installation de NeMo)
+- Git (pour l'installation de transformers depuis son dépôt)
 
 ## Installation
 
@@ -50,8 +56,8 @@ Menu (clic droit) :
 
 Couleur de l'icône : gris = arrêté, bleu = démarrage, vert = prêt, orange = suspendu, rouge = erreur.
 
-Le serveur devient prêt après le chargement de Whisper. Canary et pyannote se chargent
-à leur première utilisation. **Suspendre** gèle le processus mais garde la VRAM allouée ; seul
+Le serveur devient prêt après le chargement de Cohere Transcribe 2. pyannote se charge
+à sa première utilisation. **Suspendre** gèle le processus mais garde la VRAM allouée ; seul
 **Arrêter le serveur** décharge les modèles du GPU.
 
 ### Console
@@ -84,7 +90,7 @@ par `install.bat`, définis `LEXIA_SKIP_YTDLP_UPDATE=1` dans `.env`.
 ![Architecture LEX-IA](docs/lex_ia_architecture.svg)
 
 
-Whisper large-v3 transcrit les passages horodatés et les langues autres que l’anglais. Canary-Qwen-2.5B peut transcrire l’anglais sans horodatage. pyannote Community-1 distingue les voix, yt-dlp et Deno récupèrent les sources, FFmpeg traite les médias, et Flask et Waitress servent l’application sur le réseau local.
+Cohere Transcribe 2 transcrit les 14 langues proposées en mode clean, sans les "euh" ni les répétitions, et horodate chaque mot. Les phrases faites seulement de "ouais", "oui", "hum" ou "d'accord" sont retirées du texte, sauf quand elles répondent à une question. pyannote Community-1 distingue les voix, yt-dlp et Deno récupèrent les sources, FFmpeg traite les médias, et Flask et Waitress servent l’application sur le réseau local.
 
 ## Corriger et exporter
 
@@ -98,14 +104,69 @@ temps sont conservés. **Annuler la dernière correction des voix** rétablit le
 anciennes attributions, les noms et les fusions, y compris après une relance.
 Si la détection échoue, tu peux toujours relire et exporter le texte.
 
+Dans **Vérifier les voix**, clique sur **Comparer les voix**. L’application
+sélectionne des extraits où une seule voix parle et les compare aux passages de
+la transcription. Tu peux confirmer un extrait clair par voix pour aider la
+comparaison. Écoute ensuite le passage et sa référence, puis applique ou écarte
+la réattribution ou la fusion proposée. Les corrections gardent le texte et les
+repères de temps. Les références de cette vérification restent propres à cet
+enregistrement.
+
+Quand plusieurs personnes parlent ensemble, **Paroles simultanées détectées**
+permet de choisir et de réécouter un passage dans le lecteur. Le JSON conserve
+les tours de toutes les voix détectées et les intervalles de chevauchement.
+**Passage suivant à vérifier** parcourt ces moments, les attributions incertaines
+signalées par la comparaison et les rapprochements ambigus avec une empreinte.
+Tu peux marquer les passages écoutés.
+
+### Reconnaître les voix qui reviennent
+
+1. Dans **Relire et corriger → Nommer ou fusionner les voix**, écoute l’extrait,
+   renseigne le nom puis clique sur **Enregistrer l’empreinte**. Choisis de
+   préférence un passage où la personne parle seule. Un même nom peut recevoir
+   jusqu’à trois références récentes, utiles si le micro change.
+2. Pour un nouvel enregistrement, coche **Distinguer les personnes qui parlent**
+   puis **Reconnaître les voix enregistrées dans ce navigateur** dans les
+   réglages avancés. Tu peux aussi demander ces noms depuis le lecteur.
+   Les voix ambiguës gardent leur numéro. Lors d’une relance sur le même média,
+   LEX-IA reprend les noms dont l’attribution reste suffisamment stable.
+3. Ouvre **Mes empreintes vocales** dans les réglages avancés pour les consulter,
+   les renommer ou les supprimer. Seuls les vecteurs que tu enregistres sont
+   conservés dans ton navigateur, pour l’adresse de LEX-IA que tu utilises.
+   Les enregistrements audio ne font pas partie des empreintes.
+
+### Envoyer une page d’écoute
+
+Dans **Exporter**, **Page d’écoute avec l’audio (.html)** produit un seul fichier
+HTML, audio inclus, à envoyer tel quel. La personne l’ouvre dans son navigateur,
+sans connexion ni installation :
+
+- un clic sur un mot ou sur un nom place l’audio à cet endroit ;
+- pendant la lecture, le mot entendu est surligné et la page le suit ;
+- **Corriger le texte** permet de modifier la transcription, et les corrections
+  restent dans son navigateur ;
+- elle peut télécharger l’audio, la transcription ou les deux en une archive.
+
+La page reprend les corrections et les noms donnés aux voix dans LEX-IA. Comme
+l’audio, elle peut être produite pendant 24 heures après la transcription.
+
+### Garder des échantillons de voix
+
+Dans **Nommer ou fusionner les voix**, **Télécharger ses échantillons de voix**
+produit une archive ZIP de tous les passages où la personne parle seule, à la
+qualité de l’enregistrement d’origine, chacun avec son texte. Le format LJSpeech
+(`wavs/` et `metadata.csv`) convient à la plupart des outils de clonage de voix,
+et `reference.wav` sert aux outils qui partent d’un seul extrait. Les voix
+fusionnées sont réunies. Ces échantillons restent disponibles 24 heures après
+la transcription : télécharge-les avant. À n’utiliser qu’avec l’accord des
+personnes enregistrées.
+
 Filtre les passages par locuteur pour écouter un extrait et change le locuteur
 d'un passage directement près de son timestamp. Le menu **Exporter** reprend le
 texte corrigé dans l'ensemble du lecteur, même si un filtre est actif.
 
-- **TXT** pour le texte et **JSON** pour les passages horodatés, les locuteurs et les tours bruts du modèle.
-- **SRT** ou **VTT** pour les sous-titres. Laisse **Activer les repères de temps et les sous-titres**
-  coché pour obtenir des passages horodatés, y compris en anglais. Ce réglage choisit
-  Whisper. Décoche-le pour laisser Canary transcrire l'anglais sans timestamps.
+- **TXT** pour le texte et **JSON** pour les passages horodatés, les locuteurs et les tours du modèle.
+- **SRT** ou **VTT** pour les sous-titres : chaque passage est horodaté.
 
 Le WAV nécessaire à la relance est conservé temporairement avec le résultat,
 environ 110 Mio par heure d'audio. Les exports téléchargés restent sur ton ordinateur.
@@ -115,7 +176,10 @@ Pour comparer les réglages sur un entretien ou une vidéo, suis le
 
 Quatre transcriptions peuvent être admises à la fois et sont traitées dans l'ordre d'arrivée.
 Deux téléchargements vidéo peuvent tourner en parallèle. Les résultats et leurs médias
-expirent après 24 heures. Les corrections restent dans l’onglet. Exporte-les pour les conserver.
+expirent après 24 heures. **Reprendre le dernier traitement** le retrouve après
+un rechargement tant qu’il est disponible. **Enregistrer le brouillon** conserve
+le texte, les noms et les retouches dans ce navigateur. Le brouillon reste
+exportable après l’expiration de l’audio sur le serveur.
 
 Les tests locaux utilisent FFmpeg et ne téléchargent aucun modèle :
 

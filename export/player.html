@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__LEXIA_TITLE__</title>
+<style>
+  :root {
+    --ink: #1f2933; --muted: #5f6b7a; --line: #dde3ea; --paper: #ffffff; --page: #f5f7fa;
+    --accent: #2f5f9e; --active: #ffe28a; --edit: #fff8e1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 16px/1.6 "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; }
+  header.bar { position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: 1px solid var(--line);
+               box-shadow: 0 2px 6px rgba(0, 0, 0, .05); }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 12px 20px; }
+  h1 { font-size: 1.25rem; margin: 0 0 2px; }
+  .meta { color: var(--muted); font-size: .875rem; margin: 0 0 10px; }
+  audio { width: 100%; display: block; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 10px; font-size: .9rem; }
+  .tools label { display: inline-flex; gap: 6px; align-items: center; }
+  .tools .spacer { flex: 1; }
+  button, select { font: inherit; font-size: .9rem; border: 1px solid var(--line); background: var(--paper);
+                   color: var(--ink); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .status { min-height: 1.4em; margin: 6px 0 0; font-size: .85rem; color: var(--muted); }
+  .help { color: var(--muted); font-size: .9rem; margin: 18px 0 8px; }
+  main .wrap { background: var(--paper); border: 1px solid var(--line); border-radius: 8px;
+               margin: 16px auto 40px; padding: 20px 28px; }
+  p.turn { margin: 0 0 16px; }
+  .who { border: 0; padding: 0 4px 0 0; background: none; font-weight: 700; letter-spacing: .02em;
+         color: var(--speaker, var(--accent)); }
+  .who:hover { text-decoration: underline; }
+  .w, .seg.plain { cursor: pointer; border-radius: 3px; }
+  .w:hover, .seg.plain:hover { background: #eef3fa; }
+  .active { background: var(--active) !important; }
+  .tag { color: var(--muted); font-size: .8rem; font-style: italic; }
+  body.editing .seg { cursor: text; background: var(--edit); outline: 1px dashed #e0c56e; border-radius: 3px; }
+  body.editing .w { cursor: text; }
+  body.editing .w:hover { background: none; }
+  .seg.corrected { border-bottom: 2px solid #e0c56e; }
+  @media (max-width: 600px) { main .wrap { padding: 14px; border-radius: 0; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="wrap">
+    <h1 id="title"></h1>
+    <p class="meta" id="meta"></p>
+    <audio id="audio" controls preload="auto" aria-label="Écouter l’enregistrement"></audio>
+    <div class="tools">
+      <label><input type="checkbox" id="follow" checked> Suivre la lecture</label>
+      <label>Vitesse
+        <select id="speed" aria-label="Vitesse de lecture">
+          <option value="0.75">0,75×</option><option value="1" selected>1×</option>
+          <option value="1.25">1,25×</option><option value="1.5">1,5×</option><option value="2">2×</option>
+        </select>
+      </label>
+      <button type="button" id="edit" aria-pressed="false">Corriger le texte</button>
+      <span class="spacer"></span>
+      <button type="button" id="get-audio">Télécharger l’audio</button>
+      <button type="button" id="get-text">Télécharger la transcription</button>
+      <button type="button" id="get-both">Télécharger les deux</button>
+    </div>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+  </div>
+</header>
+<main>
+  <div class="wrap">
+    <p class="help">Cliquez sur un mot pour écouter l’enregistrement à cet endroit. Pendant la lecture, le passage
+      entendu est surligné. « Corriger le texte » permet de modifier la transcription : les corrections sont gardées
+      dans ce navigateur et reprises dans la transcription téléchargée.
+      <button type="button" id="reset" hidden>Revenir au texte d’origine</button></p>
+    <div id="transcript"></div>
+  </div>
+</main>
+
+<script type="application/json" id="lexia-data">__LEXIA_DATA__</script>
+<script type="text/plain" id="lexia-audio">__LEXIA_AUDIO__</script>
+<script>
+  "use strict";
+  const data = JSON.parse(document.getElementById("lexia-data").textContent);
+  const audio = document.getElementById("audio");
+  const transcript = document.getElementById("transcript");
+  const status = document.getElementById("status");
+  const follow = document.getElementById("follow");
+  const editButton = document.getElementById("edit");
+  const resetButton = document.getElementById("reset");
+  const storageKey = "lexia-player-" + data.id;
+  const colors = ["#2f5f9e", "#a0522d", "#2e7d5b", "#7b3fa0", "#b03a5b", "#5b6b00"];
+  let audioBytes = null;
+  let marks = [];
+  let active = null;
+
+  function clock(seconds) {
+    const total = Math.floor(seconds);
+    const hours = Math.floor(total / 3600);
+    const rest = String(Math.floor(total % 3600 / 60)).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0");
+    return hours ? hours + ":" + rest : rest;
+  }
+
+  function say(message) { status.textContent = message; }
+
+  // Les corrections sont gardees par segment dans le navigateur, pour ce document seulement.
+  function loadEdits() {
+    try { return JSON.parse(localStorage.getItem(storageKey) || "{}"); } catch { return {}; }
+  }
+  const edits = loadEdits();
+  data.segments.forEach((segment, index) => {
+    segment.original = segment.text;
+    if (typeof edits[index] === "string" && edits[index] !== segment.text) {
+      segment.text = edits[index];
+      segment.words = null;
+    }
+  });
+
+  function saveEdits() {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(edits));
+      say("Correction gardée dans ce navigateur.");
+    } catch {
+      say("Ce navigateur ne peut pas garder la correction : téléchargez la transcription pour la conserver.");
+    }
+    resetButton.hidden = !Object.keys(edits).length;
+  }
+
+  function fillSegment(span, segment) {
+    span.textContent = "";
+    span.dataset.s = segment.start;
+    span.classList.toggle("corrected", segment.text !== segment.original);
+    if (segment.words && segment.words.length) {
+      span.classList.remove("plain");
+      segment.words.forEach(([start, end, text], index) => {
+        const word = document.createElement("span");
+        word.className = "w";
+        word.dataset.s = start;
+        word.dataset.e = end;
+        word.textContent = text;
+        span.append(word, index < segment.words.length - 1 ? " " : "");
+      });
+    } else {
+      // Texte corrige ou sans horodatage par mot : le passage entier reste cliquable.
+      span.classList.add("plain");
+      span.dataset.e = segment.end;
+      span.textContent = segment.text;
+    }
+  }
+
+  function speakerColor(name) {
+    const names = [...new Set(data.segments.map(segment => segment.speaker).filter(Boolean))];
+    return colors[names.indexOf(name) % colors.length];
+  }
+
+  function render() {
+    transcript.textContent = "";
+    let paragraph = null;
+    let speaker;
+    data.segments.forEach((segment, index) => {
+      if (!paragraph || segment.speaker !== speaker || !segment.speaker) {
+        speaker = segment.speaker;
+        paragraph = document.createElement("p");
+        paragraph.className = "turn";
+        const who = document.createElement("button");
+        who.type = "button";
+        who.className = "who";
+        who.dataset.s = segment.start;
+        who.textContent = (speaker ? speaker.toUpperCase() + " " : "") + "(" + clock(segment.start) + ")" + (speaker ? " :" : "");
+        if (speaker) who.style.setProperty("--speaker", speakerColor(speaker));
+        paragraph.append(who, " ");
+        transcript.append(paragraph);
+      } else {
+        paragraph.append(" ");
+      }
+      const span = document.createElement("span");
+      span.className = "seg";
+      span.dataset.i = index;
+      fillSegment(span, segment);
+      paragraph.append(span);
+      if (segment.simultaneous) {
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = " (propos simultanés)";
+        paragraph.append(tag);
+      }
+    });
+    collectMarks();
+  }
+
+  function collectMarks() {
+    marks = [...transcript.querySelectorAll(".w, .seg.plain")]
+      .map(element => ({ start: +element.dataset.s, end: +element.dataset.e, element }))
+      .sort((a, b) => a.start - b.start);
+    active = null;
+  }
+
+  // Le dernier element commence avant la position de lecture : recherche dichotomique.
+  function markAt(time) {
+    let low = 0, high = marks.length - 1, found = null;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (marks[middle].start <= time) { found = marks[middle]; low = middle + 1; } else { high = middle - 1; }
+    }
+    return found && time <= found.end + 1.5 ? found : null;
+  }
+
+  function highlight() {
+    const mark = markAt(audio.currentTime);
+    const element = mark && mark.element;
+    if (element === active) return;
+    if (active) active.classList.remove("active");
+    active = element;
+    if (!element) return;
+    element.classList.add("active");
+    const editing = transcript.contains(document.activeElement);
+    if (follow.checked && !editing) {
+      const box = element.getBoundingClientRect();
+      const top = document.querySelector("header.bar").getBoundingClientRect().bottom;
+      if (box.top < top + 10 || box.bottom > window.innerHeight - 10) {
+        element.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    }
+  }
+
+  function loop() {
+    highlight();
+    if (!audio.paused) requestAnimationFrame(loop);
+  }
+  audio.addEventListener("play", () => requestAnimationFrame(loop));
+  audio.addEventListener("seeked", highlight);
+  document.getElementById("speed").addEventListener("change", event => { audio.playbackRate = +event.target.value; });
+
+  transcript.addEventListener("click", event => {
+    if (document.body.classList.contains("editing") && !event.target.closest(".who")) return;
+    const target = event.target.closest("[data-s]");
+    if (!target) return;
+    audio.currentTime = +target.dataset.s;
+    audio.play().catch(() => say("Lecture impossible dans ce navigateur."));
+  });
+
+  function commit(span) {
+    const index = +span.dataset.i;
+    const segment = data.segments[index];
+    const text = span.textContent.replace(/\s+/g, " ").trim();
+    if (text === segment.text) return;
+    segment.text = text;
+    segment.words = null;
+    if (text === segment.original) delete edits[index]; else edits[index] = text;
+    fillSegment(span, segment);
+    collectMarks();
+    saveEdits();
+  }
+
+  function setEditing(on) {
+    document.body.classList.toggle("editing", on);
+    editButton.classList.toggle("on", on);
+    editButton.setAttribute("aria-pressed", String(on));
+    editButton.textContent = on ? "Terminer les corrections" : "Corriger le texte";
+    transcript.querySelectorAll(".seg").forEach(span => {
+      if (on) span.setAttribute("contenteditable", "true"); else span.removeAttribute("contenteditable");
+      span.spellcheck = on;
+    });
+    if (!on && transcript.contains(document.activeElement)) document.activeElement.blur();
+    say(on ? "Cliquez dans le texte pour le corriger. Les noms restent cliquables pour écouter." : "");
+  }
+  editButton.addEventListener("click", () => setEditing(!document.body.classList.contains("editing")));
+  transcript.addEventListener("focusout", event => {
+    if (event.target.classList && event.target.classList.contains("seg")) commit(event.target);
+  });
+  transcript.addEventListener("keydown", event => {
+    if (event.key === "Enter" && event.target.classList.contains("seg")) {
+      event.preventDefault();
+      event.target.blur();
+    }
+  });
+  transcript.addEventListener("paste", event => {
+    if (!event.target.closest(".seg")) return;
+    event.preventDefault();
+    document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+  });
+  document.addEventListener("keydown", event => {
+    const typing = event.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(event.target.tagName);
+    if (event.code === "Space" && !typing) {
+      event.preventDefault();
+      if (audio.paused) audio.play(); else audio.pause();
+    }
+  });
+  resetButton.addEventListener("click", () => {
+    if (!confirm("Effacer toutes les corrections faites dans ce navigateur ?")) return;
+    try { localStorage.removeItem(storageKey); } catch { /* rien a effacer */ }
+    location.reload();
+  });
+
+  // Meme compte rendu que LEX-IA : un paragraphe par prise de parole, "..." sur une phrase coupee.
+  function transcriptText() {
+    const lines = [data.title, ""];
+    let current = null;
+    const flush = () => {
+      if (!current) return;
+      const text = current.parts.join(" ");
+      const head = current.speaker ? current.speaker.toUpperCase() + " (" + clock(current.start) + ") : " : "";
+      lines.push(head + text, "");
+    };
+    data.segments.forEach((segment, index) => {
+      if (!current || segment.speaker !== current.speaker || !segment.speaker) {
+        flush();
+        current = { speaker: segment.speaker, start: segment.start, parts: [] };
+      }
+      let text = segment.text;
+      const last = index === data.segments.length - 1 || data.segments[index + 1].speaker !== segment.speaker;
+      if (segment.speaker && last && !/[.?!…]$/.test(text)) text = text.replace(/[,;:\s]+$/, "") + "...";
+      current.parts.push(text + (segment.simultaneous ? " (propos simultanés)" : ""));
+    });
+    flush();
+    return lines.join("\n");
+  }
+
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+
+  function crc32(bytes) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  // Archive ZIP sans compression : l'audio MP3 est deja compresse.
+  function zip(files) {
+    const parts = [], directory = [];
+    let offset = 0;
+    for (const file of files) {
+      const name = new TextEncoder().encode(file.name);
+      const crc = crc32(file.data), size = file.data.length;
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
+      local.setUint16(12, 0x21, true); local.setUint32(14, crc, true); local.setUint32(18, size, true);
+      local.setUint32(22, size, true); local.setUint16(26, name.length, true);
+      parts.push(local, name, file.data);
+      const entry = new DataView(new ArrayBuffer(46));
+      entry.setUint32(0, 0x02014b50, true); entry.setUint16(4, 20, true); entry.setUint16(6, 20, true);
+      entry.setUint16(8, 0x0800, true); entry.setUint16(14, 0x21, true); entry.setUint32(16, crc, true);
+      entry.setUint32(20, size, true); entry.setUint32(24, size, true); entry.setUint16(28, name.length, true);
+      entry.setUint32(42, offset, true);
+      directory.push(entry, name);
+      offset += 30 + name.length + size;
+    }
+    const size = directory.reduce((total, part) => total + part.byteLength, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, size, true); end.setUint32(16, offset, true);
+    return new Blob([...parts, ...directory, end], { type: "application/zip" });
+  }
+
+  const baseName = (data.title || "transcription").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 80) || "transcription";
+
+  function download(blob, name) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  }
+
+  function requireAudio() {
+    if (!audioBytes) throw new Error("L’audio est encore en cours de chargement.");
+  }
+
+  document.getElementById("get-audio").addEventListener("click", () => {
+    try { requireAudio(); download(new Blob([audioBytes], { type: "audio/mpeg" }), baseName + ".mp3"); }
+    catch (error) { say(error.message); }
+  });
+  document.getElementById("get-text").addEventListener("click", () => {
+    download(new Blob([transcriptText()], { type: "text/plain;charset=utf-8" }), baseName + ".txt");
+  });
+  document.getElementById("get-both").addEventListener("click", () => {
+    try {
+      requireAudio();
+      download(zip([
+        { name: baseName + ".mp3", data: audioBytes },
+        { name: baseName + ".txt", data: new TextEncoder().encode(transcriptText()) },
+      ]), baseName + ".zip");
+    } catch (error) { say(error.message); }
+  });
+
+  document.getElementById("title").textContent = data.title;
+  document.title = data.title;
+  const speakers = [...new Set(data.segments.map(segment => segment.speaker).filter(Boolean))];
+  document.getElementById("meta").textContent = [
+    data.duration ? "Durée " + clock(data.duration) : "",
+    speakers.length ? speakers.length + " voix : " + speakers.join(", ") : "",
+    "Exporté le " + data.exported,
+  ].filter(Boolean).join(" · ");
+  render();
+  resetButton.hidden = !Object.keys(edits).length;
+
+  // L'audio est inclus dans la page : elle fonctionne sans connexion et sans autre fichier.
+  const encoded = document.getElementById("lexia-audio").textContent.trim();
+  fetch("data:audio/mpeg;base64," + encoded)
+    .then(response => response.arrayBuffer())
+    .then(buffer => {
+      audioBytes = new Uint8Array(buffer);
+      audio.src = URL.createObjectURL(new Blob([audioBytes], { type: "audio/mpeg" }));
+    })
+    .catch(() => say("L’audio n’a pas pu être chargé dans ce navigateur."));
+</script>
+</body>
+</html>

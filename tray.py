@@ -15,7 +15,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.request
 import webbrowser
 from datetime import datetime
@@ -374,11 +373,15 @@ class ServerController:
             with urllib.request.urlopen(HEALTH_URL, timeout=HEALTH_TIMEOUT) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 with self._lock:
-                    if (isinstance(data, dict) and self._proc
-                            and data.get("pid") == self._proc.pid and data.get("status") == "ok"):
-                        return data
+                    if not isinstance(data, dict) or not self._proc or data.get("status") != "ok":
+                        return None
+                    pid = data.get("pid")
+                    if type(pid) is int and pid > 0:
+                        # Le python.exe du venv Windows peut deleguer a un processus enfant.
+                        if pid == self._proc.pid or psutil.Process(pid).ppid() == self._proc.pid:
+                            return data
                 return None
-        except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        except (OSError, ValueError, psutil.Error):
             return None
 
     def active_jobs(self) -> int | None:
@@ -412,7 +415,7 @@ class ServerController:
                 return None
             elapsed = time.monotonic() - self._started_at
 
-        # Etat STARTING : le serveur ne repond qu'une fois Whisper charge.
+        # Etat STARTING : le serveur ne repond qu'une fois le modele de transcription charge.
         # La requete reseau est faite hors verrou pour ne pas bloquer le menu.
         if self.health() is not None:
             self._set_state(RUNNING)

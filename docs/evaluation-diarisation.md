@@ -50,7 +50,11 @@ de fausse alerte. Les identifiants sont appariés avant le calcul, donc changer
 de la référence sont comptés. Compare surtout les variantes sur la même fenêtre.
 
 Par défaut le rapport évalue les tours exclusifs renvoyés par Community-1.
+Ajoute `--raw` pour évaluer la piste qui conserve toutes les voix simultanées.
+Cette piste est disponible dans les nouveaux exports JSON des transcriptions
+avec détection des voix.
+
 Ajoute `--edited` pour évaluer les passages du lecteur, avec les réattributions
-et fusions exportées. Cette mesure dépend aussi de la segmentation de Whisper.
+et fusions exportées. Cette mesure dépend aussi du découpage en phrases de la transcription.
 Garde le fichier de référence et les exports de chaque variante si tu veux
 répéter la comparaison après une mise à jour.

@@ -1,7 +1,8 @@
 flask>=3.0.0
 werkzeug>=3.1.9
 waitress==3.0.2
-faster-whisper>=1.2.1
+# Cohere Transcribe 2 n'est pas encore dans une version publiee de transformers.
+transformers[torch,audio] @ git+https://github.com/huggingface/transformers.git@2ee140de2a64a4fcfc9a31a1f8d81422c9343ba7
 yt-dlp[default,deno]
 soundfile
 numpy
@@ -12,6 +13,4 @@ python-dotenv>=1.0.0
 pystray>=0.19.5
 pillow>=10.0.0
 psutil>=5.9.0
-peft==0.12.0
-nemo-toolkit[asr] @ git+https://github.com/NVIDIA/NeMo.git@75ee749762b97f41e8174c521d317f3dcff04052
 # Installer PyTorch CUDA et torchaudio via install.bat.

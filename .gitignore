@@ -1,4 +1,4 @@
-.venv/
+.venv*/
 __pycache__/
 *.pyc
 *.pyo
@@ -8,3 +8,4 @@ __pycache__/
 .claude/
 logs/
 tray_config.json
+reports/

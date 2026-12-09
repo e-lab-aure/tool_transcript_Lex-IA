@@ -1,6 +1,11 @@
+import base64
 import functools
+import html
+import io
+import json
 import math
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -10,11 +15,13 @@ import threading
 import time
 import uuid
 import warnings
+import zipfile
 from collections import deque
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from queue import Queue
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import numpy as np
@@ -31,6 +38,7 @@ app.config["MAX_CONTENT_LENGTH"] = 512 * 1024 * 1024
 LIVE_UPLOAD_LIMIT = 16 * 1024 * 1024
 LIVE_MAX_SECONDS = 120
 MAX_AUDIO_SECONDS = 4 * 3600
+MAX_CLIP_POSITION = 359999  # 99:59:59
 MEDIA_TIMEOUT = 300
 DOWNLOAD_TIMEOUT = 1800
 
@@ -93,39 +101,46 @@ def _update_ytdlp() -> None:
 gpu_lock = threading.Lock()
 
 
-@functools.cache
-def _whisper_model():
-    from faster_whisper import WhisperModel
-
-    return WhisperModel("large-v3", device="cuda", compute_type="float16")
+ASR_MODEL = "CohereLabs/cohere-transcribe-2.0"
+ASR_REVISION = "48365bd792a8542f8a833ee468c261106a9dc80d"
+ASR_LABEL = "Cohere Transcribe 2"
 
 
 @functools.cache
-def _canary_model():
-    from nemo.collections.speechlm2.models import SALM
+def _asr_model():
+    import torch
+    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
-    return SALM.from_pretrained("nvidia/canary-qwen-2.5b").bfloat16().eval().to("cuda")
+    processor = AutoProcessor.from_pretrained(ASR_MODEL, revision=ASR_REVISION)
+    # Les noyaux optimises telecharges depuis le Hub exigent triton, absent sous Windows.
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(
+        ASR_MODEL, revision=ASR_REVISION, dtype=torch.bfloat16, use_kernels=False,
+    )
+    return processor, model.to("cuda").eval()
 
 # ---------------------------------------------------------------------------
 # Constantes
 # ---------------------------------------------------------------------------
-CANARY_CHUNK_SECS = 40
-SAMPLE_RATE       = 16000
+SAMPLE_RATE = 16000
+ASR_WINDOW_SECS = 300      # le modele redecoupe lui-meme chaque fenetre en passages de 35 s
+ASR_CUT_SEARCH_SECS = 10
 
+# Les 14 langues de Cohere Transcribe 2.
 SUPPORTED_LANGUAGES = {
     "auto": "Détection automatique",
-    "en":   "Anglais",
     "fr":   "Français",
+    "en":   "Anglais",
     "de":   "Allemand",
     "es":   "Espagnol",
     "it":   "Italien",
     "pt":   "Portugais",
     "nl":   "Néerlandais",
     "pl":   "Polonais",
-    "ru":   "Russe",
+    "el":   "Grec",
     "zh":   "Chinois",
     "ja":   "Japonais",
     "ko":   "Coréen",
+    "vi":   "Vietnamien",
     "ar":   "Arabe",
 }
 
@@ -135,6 +150,7 @@ SUPPORTED_LANGUAGES = {
 jobs: dict          = {}
 _audio_files: dict  = {}  # job_id -> chemin MP3 persistant
 _speaker_clips: dict = {}  # job_id -> {speaker_id: chemin MP3 extrait}
+_speaker_vectors: dict = {}  # job_id -> empreintes temporaires, non incluses dans les exports
 _video_files: dict  = {}  # job_id -> chemin de la video telechargee
 jobs_lock = threading.Lock()
 finished_at: dict = {}
@@ -171,7 +187,7 @@ def _purge_jobs() -> None:
     with jobs_lock:
         expired = [job_id for job_id, end in finished_at.items() if now - end >= JOB_TTL]
         for job_id in expired:
-            for store in (jobs, finished_at, _audio_files, _speaker_clips, _video_files):
+            for store in (jobs, finished_at, _audio_files, _speaker_clips, _speaker_vectors, _video_files):
                 store.pop(job_id, None)
         known = set(jobs)
     for job_id in expired:
@@ -196,6 +212,54 @@ def _cleanup_loop() -> None:
         time.sleep(300)
 
 
+RESULT_FILE = "result.json"
+
+
+def _save_result(job_id: str) -> None:
+    """Garde un resultat termine sur le disque : un redemarrage du serveur ne le perd pas avant son expiration."""
+    with jobs_lock:
+        job = {key: value for key, value in jobs[job_id].items() if key not in ("logs", "log_count")}
+        files = {"audio": _audio_files.get(job_id), "video": _video_files.get(job_id),
+                 "clips": _speaker_clips.get(job_id, {}), "vectors": _speaker_vectors.get(job_id, {})}
+    try:
+        (_job_directory(job_id) / RESULT_FILE).write_text(
+            json.dumps({"job": job, "files": files}, ensure_ascii=False, default=str), encoding="utf-8")
+    except OSError:
+        app.logger.exception("Sauvegarde du resultat impossible pour le job %s", job_id)
+
+
+def _restore_results() -> int:
+    """Recharge au demarrage les resultats sauvegardes qui n'ont pas encore expire."""
+    restored = 0
+    for path in JOB_ROOT.glob(f"*/{RESULT_FILE}"):
+        try:
+            job_id = str(uuid.UUID(path.parent.name))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            ended = path.stat().st_mtime
+        except (OSError, ValueError):
+            app.logger.warning("Resultat illisible ignore : %s", path.parent.name)
+            continue
+        if time.time() - ended >= JOB_TTL:
+            continue
+        job, files = saved["job"], saved["files"]
+        job.update(logs=deque(maxlen=MAX_LOGS), log_count=0)
+        if job.get("rediarize_available"):
+            job["rediarize_available"] = (path.parent / "source.wav").is_file()
+        if job.get("voice_samples_available"):
+            job["voice_samples_available"] = _voice_samples_ready(path.parent)
+        with jobs_lock:
+            jobs[job_id], finished_at[job_id] = job, ended
+            for store, key in ((_audio_files, "audio"), (_video_files, "video")):
+                if files[key] and os.path.isfile(files[key]):
+                    store[job_id] = Path(files[key])
+            job["audio_available"] = job_id in _audio_files
+            _speaker_clips[job_id] = {speaker: clip for speaker, clip in files["clips"].items()
+                                      if os.path.isfile(clip)}
+            _speaker_vectors[job_id] = files["vectors"]
+        restored += 1
+    return restored
+
+
 def _execute_job(job_id, target, args, slots) -> None:
     try:
         target(job_id, *args)
@@ -215,6 +279,8 @@ def _execute_job(job_id, target, args, slots) -> None:
             app.logger.warning("Horodatage impossible pour le job %s", job_id)
         with jobs_lock:
             finished_at[job_id] = time.time()
+        if jobs[job_id]["status"] == "done":
+            _save_result(job_id)
         slots.release()
 
 
@@ -258,8 +324,11 @@ def _new_job(title: str | None = None, kind: str = "transcription") -> dict:
         "rediarize_available": False,
         "speaker_options": {},
         "diarization_turns": [],
+        "diarization_raw_turns": None,
+        "diarization_overlaps": [],
         "audio_available": False,
         "test_mode":       0,
+        "source_range":    None,
         "speakers":        [],
         "segments":        [],
         "duration_secs":   None,
@@ -267,6 +336,7 @@ def _new_job(title: str | None = None, kind: str = "transcription") -> dict:
         "logs":            deque(maxlen=MAX_LOGS),
         "log_count":       0,
         "processed_secs":  None,
+        "voice_samples_available": False,
     }
 
 
@@ -300,31 +370,21 @@ def _finish_job(job_id: str, transcript: str, detected_lang: str, model_used: st
 # Helpers audio
 # ---------------------------------------------------------------------------
 
-def convert_to_wav(src_path: str, dst_path: str, limit: int) -> None:
+def convert_to_wav(src_path: str, dst_path: str, limit: int, start: int = 0,
+                   sample_rate: int | None = SAMPLE_RATE) -> None:
+    """Extrait la premiere piste audio en mono ; sample_rate=None garde la frequence d'origine."""
+    seek = ["-ss", str(start)] if start else []
+    resample = ["-ar", str(sample_rate)] if sample_rate else []
     subprocess.run(
         [FFMPEG_BIN, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
          "-protocol_whitelist", "file,pipe",
          "-format_whitelist", "wav,mp3,flac,ogg,aac,mov,matroska,webm,avi,asf,mpeg,mpegts,aiff",
-         "-i", src_path, "-map", "0:a:0",
-         "-t", str(limit), "-ar", str(SAMPLE_RATE), "-ac", "1", dst_path],
+         *seek, "-i", src_path, "-map", "0:a:0",
+         "-t", str(limit), *resample, "-ac", "1", dst_path],
         capture_output=True,
         check=True,
         timeout=MEDIA_TIMEOUT,
     )
-
-
-def split_audio(wav_path: str, chunk_secs: int, tmpdir: str) -> tuple[list, float]:
-    chunk_paths = []
-    with sf.SoundFile(wav_path) as audio:
-        sr = audio.samplerate
-        if sr != SAMPLE_RATE:
-            raise ValueError("Fréquence audio inattendue")
-        total_secs = len(audio) / sr
-        for i, chunk in enumerate(audio.blocks(blocksize=chunk_secs * sr, dtype="float32")):
-            path = os.path.join(tmpdir, f"chunk_{i:04d}.wav")
-            sf.write(path, chunk, sr)
-            chunk_paths.append(path)
-    return chunk_paths, total_secs
 
 
 def preprocess_audio(wav_path: str, job_id: str | None = None) -> None:
@@ -368,6 +428,9 @@ def preprocess_audio(wav_path: str, job_id: str | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 _diarization_pipeline = None
+DIARIZATION_REVISION = "3533c8cf8e369892e6b79ff1bf80f7b0286a54ee"
+VOICE_VECTOR_MODEL = f"community-1:{DIARIZATION_REVISION}:centroid"
+MIN_PROFILE_SPEECH = 5  # secondes de voix seule
 
 
 def _get_diarization_pipeline():
@@ -389,7 +452,7 @@ def _get_diarization_pipeline():
     set_telemetry_metrics(False)
     pipeline = Pipeline.from_pretrained(
         "pyannote/speaker-diarization-community-1", token=hf_token,
-        revision="3533c8cf8e369892e6b79ff1bf80f7b0286a54ee",
+        revision=DIARIZATION_REVISION,
     )
     if pipeline is None:
         raise RuntimeError("Impossible de charger Community-1. Vérifiez l'accès au modèle.")
@@ -399,7 +462,28 @@ def _get_diarization_pipeline():
     return pipeline
 
 
-def diarize_audio(wav_path: str, job_id: str, speaker_options: dict) -> list[dict]:
+def _speaker_turns(annotation) -> list[dict]:
+    return [
+        {"start": turn.start, "end": turn.end, "speaker": speaker}
+        for turn, _, speaker in annotation.itertracks(yield_label=True)
+    ]
+
+
+def _usable_speaker_vectors(raw, overlaps, embeddings) -> dict:
+    labels = raw.labels()
+    if embeddings is None or len(embeddings) != len(labels):
+        return {}
+    vectors = {}
+    for speaker, vector in zip(labels, embeddings):
+        timeline = raw.label_timeline(speaker).support()
+        solo_seconds = timeline.duration() - timeline.crop(overlaps).duration()
+        norm = np.linalg.norm(vector)
+        if solo_seconds >= MIN_PROFILE_SPEECH and np.isfinite(norm) and norm > 0:
+            vectors[speaker] = (vector / norm).round(6).tolist()
+    return vectors
+
+
+def diarize_audio(wav_path: str, job_id: str, speaker_options: dict) -> dict[str, list[dict]]:
     import torch
 
     log(job_id, "Diarisation : identification des locuteurs avec Community-1.", "step")
@@ -408,27 +492,39 @@ def diarize_audio(wav_path: str, job_id: str, speaker_options: dict) -> list[dic
     output = pipeline(
         {"waveform": torch.from_numpy(frames.T), "sample_rate": sample_rate}, **speaker_options,
     )
-    segments = [
-        {"start": turn.start, "end": turn.end, "speaker": speaker}
-        for turn, _, speaker in output.exclusive_speaker_diarization.itertracks(yield_label=True)
-    ]
-    count = len({segment["speaker"] for segment in segments})
+    raw = output.speaker_diarization
+    overlaps = raw.get_overlap()
+    _speaker_vectors[job_id] = _usable_speaker_vectors(raw, overlaps, output.speaker_embeddings)
+    count = len(raw.labels())
     log(job_id, f"Diarisation terminée : {count} locuteur(s) identifié(s).", "success")
-    return segments
+    return {
+        "diarization_turns": _speaker_turns(output.exclusive_speaker_diarization),
+        "diarization_raw_turns": _speaker_turns(raw),
+        "diarization_overlaps": [{"start": turn.start, "end": turn.end} for turn in overlaps],
+    }
 
 
-
-
-def _build_speaker_meta(segments: list, diar_segments: list) -> list[dict]:
+def _build_speaker_meta(segments: list, diar_segments: list, overlaps: list) -> list[dict]:
     turns_by_speaker = {}
     for turn in diar_segments:
         turns_by_speaker.setdefault(turn["speaker"], []).append(turn)
+    if overlaps and diar_segments:
+        from pyannote.core import Segment, Timeline
+
+        extent = Segment(min(turn["start"] for turn in diar_segments), max(turn["end"] for turn in diar_segments))
+        solo = Timeline(Segment(turn["start"], turn["end"]) for turn in overlaps).gaps(support=extent)
     meta = []
     for i, (speaker_id, speaker_diar) in enumerate(turns_by_speaker.items(), 1):
-        # Choisir le passage le plus long, avec un extrait de 8 s maximum.
+        # Preferer un passage ou la personne parle seule.
         longest = max(speaker_diar, key=lambda d: d["end"] - d["start"])
         clip_start = longest["start"]
-        clip_end = min(longest["end"], clip_start + 8.0)
+        clip_end = longest["end"]
+        if overlaps:
+            timeline = Timeline(Segment(turn["start"], turn["end"]) for turn in speaker_diar)
+            clean = max(timeline.crop(solo), key=lambda turn: turn.duration, default=None)
+            if clean and clean.duration >= min(2, clip_end - clip_start):
+                clip_start, clip_end = clean.start, clean.end
+        clip_end = min(clip_end, clip_start + 8.0)
 
         excerpt = next((
             seg["text"] for seg in segments if seg["speaker_id"] == speaker_id
@@ -446,11 +542,28 @@ def _build_speaker_meta(segments: list, diar_segments: list) -> list[dict]:
     return meta
 
 
+NEAREST_TURN_SECS = 2.0  # un mot transcrit entre deux tours garde la voix la plus proche
+MIN_RUN_WORDS = 3       # en dessous, un changement de voix au milieu d'une phrase est traite comme du bruit
+MAX_PAUSE_SECS = 1.5
+MAX_SEGMENT_SECS = 30.0
+SENTENCE_END = (".", "?", "!", "\N{HORIZONTAL ELLIPSIS}")
+# Seuls dans une phrase, ces acquiescements et hesitations n'apportent rien a la lecture.
+FILLER_WORDS = frozenset({
+    "ah", "bah", "ben", "bon", "d'accord", "euh", "hein", "heu", "hm", "hmm", "hum",
+    "mh", "mhm", "mm", "mmh", "oh", "ok", "okay", "ouais", "oui", "super", "voilà",
+})
+
+
 def _speaker_lookup(diar_segments):
     turns = sorted(diar_segments, key=lambda turn: turn["start"])
     speaker_ids = dict.fromkeys(turn["speaker"] for turn in diar_segments)
     labels = {speaker: f"Locuteur {i}" for i, speaker in enumerate(speaker_ids, 1)}
     first_turn = 0
+
+    def nearest(start, end):
+        gap, speaker = min(((max(turn["start"] - end, start - turn["end"]), turn["speaker"]) for turn in turns),
+                           default=(math.inf, None))
+        return speaker if gap <= NEAREST_TURN_SECS else None
 
     def lookup(start, end):
         nonlocal first_turn
@@ -465,52 +578,143 @@ def _speaker_lookup(diar_segments):
             if overlap > 0:
                 speaker = turn["speaker"]
                 overlaps[speaker] = overlaps.get(speaker, 0.0) + overlap
-        speaker = max(overlaps, key=overlaps.get) if overlaps else None
+        speaker = max(overlaps, key=overlaps.get) if overlaps else nearest(start, end)
         return {"speaker_id": speaker, "speaker": labels.get(speaker, "Inconnu")}
 
     return lookup
 
 
-def _build_segments(whisper_segs: list, diar_segments: list | None = None) -> list[dict]:
+def _is_filler(sentence) -> bool:
+    text = "".join(word.word for word in sentence).lower().replace("\N{RIGHT SINGLE QUOTATION MARK}", "'")
+    return all(token in FILLER_WORDS for token in re.findall(r"[\w']+", text))
+
+
+def _sentences(words) -> list:
+    """Regroupe les mots horodates en phrases (ponctuation et pauses), sans les acquiescements hors reponse."""
+    sentences, sentence = [], []
+    for word in words:
+        if sentence and word.start - sentence[-1].end > MAX_PAUSE_SECS:
+            sentences.append(sentence)
+            sentence = []
+        sentence.append(word)
+        if word.word.strip().endswith(SENTENCE_END):
+            sentences.append(sentence)
+            sentence = []
+    if sentence:
+        sentences.append(sentence)
+    # Un "Oui." qui suit une question est une reponse : il reste au compte rendu.
+    return [sentence for index, sentence in enumerate(sentences)
+            if not _is_filler(sentence) or (index and sentences[index - 1][-1].word.strip().endswith("?"))]
+
+
+def _coalesce(runs):
+    merged = []
+    for assignment, words in runs:
+        if merged and merged[-1][0]["speaker_id"] == assignment["speaker_id"]:
+            merged[-1] = (merged[-1][0], merged[-1][1] + words)
+        else:
+            merged.append((assignment, words))
+    return merged
+
+
+def _sentence_runs(sentence, lookup):
+    """Decoupe une phrase par voix en absorbant les courtes bascules dues au bruit d'attribution."""
+    runs = _coalesce([(lookup(word.start, word.end), [word]) for word in sentence])
+    while len(runs) > 1:
+        index = min(range(len(runs)), key=lambda i: len(runs[i][1]))
+        if len(runs[index][1]) >= MIN_RUN_WORDS:
+            break
+        # Une voix inconnue ou une bascule breve rejoint le voisin le plus long.
+        neighbors = [i for i in (index - 1, index + 1) if 0 <= i < len(runs)]
+        target = max(neighbors, key=lambda i: (runs[i][0]["speaker_id"] is not None, len(runs[i][1])))
+        runs[index] = (runs[target][0], runs[index][1])
+        runs = _coalesce(runs)
+
+    # Le modele met une majuscule en debut de prise de parole, meme sans ponctuation. Une bascule de voix
+    # sur un mot en minuscule coupe une phrase qui continue : le groupe prend sa voix majoritaire.
+    groups = []
+    for run in runs:
+        if groups and not run[1][0].word.strip()[:1].isupper():
+            groups[-1].append(run)
+        else:
+            groups.append([run])
+    result = []
+    for group in groups:
+        totals = {}
+        for assignment, words in group:
+            totals[assignment["speaker_id"]] = totals.get(assignment["speaker_id"], 0) + len(words)
+        best = max(group, key=lambda run: totals[run[0]["speaker_id"]])[0]
+        result.append((best, [word for _, words in group for word in words]))
+    return _coalesce(result)
+
+
+def _build_segments(words: list, diar_segments: list | None = None) -> list[dict]:
+    """Construit les passages horodates : une phrase par passage sans voix, des prises de parole sinon."""
     if diar_segments is None:
         return [
-            {"start": round(seg.start, 3), "end": round(seg.end, 3),
-             "text": seg.text.strip(), "speaker": None}
-            for seg in whisper_segs
+            {"start": round(sentence[0].start, 3), "end": round(sentence[-1].end, 3),
+             "text": "".join(word.word for word in sentence).strip(), "speaker": None}
+            for sentence in _sentences(words)
         ]
 
     lookup = _speaker_lookup(diar_segments)
     result = []
-    for seg in whisper_segs:
-        group = None
-        words = seg.words
-        for part in words or [seg]:
-            assignment = lookup(part.start, part.end)
-            text = part.word if words else part.text
-            if group and group["speaker_id"] == assignment["speaker_id"]:
-                group["end"] = round(part.end, 3)
-                group["text"] += text
+    for sentence in _sentences(words):
+        for assignment, words in _sentence_runs(sentence, lookup):
+            text = "".join(word.word for word in words)
+            last = result[-1] if result else None
+            # Les phrases successives d'une meme voix forment un passage, sans devenir trop longs.
+            if (last and last["speaker_id"] == assignment["speaker_id"]
+                    and words[0].start - last["end"] <= MAX_PAUSE_SECS
+                    and words[-1].end - last["start"] <= MAX_SEGMENT_SECS):
+                last["end"] = round(words[-1].end, 3)
+                last["text"] += text
             else:
-                group = {
-                    "start": round(part.start, 3), "end": round(part.end, 3),
-                    "text": text, **assignment,
-                }
-                result.append(group)
+                result.append({"start": round(words[0].start, 3), "end": round(words[-1].end, 3),
+                               "text": text, **assignment})
     for segment in result:
         segment["text"] = segment["text"].strip()
     return result
 
 
-def _timestamp(value: float) -> str:
-    minutes, centiseconds = divmod(round(value * 100), 6000)
-    return f"{minutes:02d}:{centiseconds / 100:05.2f}"
+MIN_OVERLAP_SECS = 1.0  # en dessous, deux voix qui se chevauchent ne sont pas signalees
 
 
-def _diarized_transcript(segments):
-    return "\n".join(
-        f"[{seg['speaker']} | {_timestamp(seg['start'])} -> {_timestamp(seg['end'])}] {seg['text']}"
-        for seg in segments
-    )
+def _clock(value: float) -> str:
+    hours, rest = divmod(int(value), 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:02d}:{seconds:02d}"
+
+
+def _diarized_transcript(segments, overlaps=()):
+    """
+    Compte rendu facon greffier : "LOCUTEUR 1 (01:20) : texte", un paragraphe par prise de parole.
+    Une prise de parole coupee en cours de phrase finit par "...", et un chevauchement de voix
+    d'au moins une seconde est signale apres le passage pendant lequel il commence.
+    """
+    simultaneous = set()
+    for overlap in overlaps:
+        if overlap["end"] - overlap["start"] >= MIN_OVERLAP_SECS:
+            started = [index for index, seg in enumerate(segments) if seg["start"] <= overlap["start"]]
+            simultaneous.add(started[-1] if started else 0)
+
+    paragraphs = []
+    for index, seg in enumerate(segments):
+        if not paragraphs or paragraphs[-1][0][0]["speaker"] != seg["speaker"]:
+            paragraphs.append([])
+        paragraphs[-1].append((seg, index in simultaneous))
+
+    rendered = []
+    for paragraph in paragraphs:
+        parts = []
+        for position, (seg, overlapped) in enumerate(paragraph):
+            text = seg["text"]
+            if position == len(paragraph) - 1 and not text.endswith(SENTENCE_END):
+                text = text.rstrip(",;: ") + "..."
+            parts.append(text + (" (propos simultanés)" if overlapped else ""))
+        first = paragraph[0][0]
+        rendered.append(f"{first['speaker'].upper()} ({_clock(first['start'])}) : {' '.join(parts)}")
+    return "\n\n".join(rendered)
 
 
 def _save_speaker_clips(job_id: str, speaker_meta: list, wav_path: str) -> None:
@@ -540,67 +744,189 @@ def _save_speaker_clips(job_id: str, speaker_meta: list, wav_path: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Echantillons de voix
+# ---------------------------------------------------------------------------
+
+VOICE_FILE = "voice.flac"
+WORDS_FILE = "words.json"
+VOICE_CLIP_SECS = (2.0, 15.0)  # longueurs acceptees par les outils courants de clonage de voix
+VOICE_GAP_SECS = 0.5    # une pause plus longue ouvre un nouvel extrait
+VOICE_MARGIN_SECS = 0.2  # distance minimale avec toute autre voix, chevauchements compris
+VOICE_PAD_SECS = 0.1     # marge autour des mots, plus courte que VOICE_MARGIN_SECS
+VOICE_REFERENCE_SECS = 10.0  # duree visee pour l'extrait de reference
+
+
+def _voice_samples_ready(directory: Path) -> bool:
+    return (directory / VOICE_FILE).is_file() and (directory / WORDS_FILE).is_file()
+
+
+def _voice_clips(words, turns, raw_turns, speaker_ids) -> list[tuple[float, float, str]]:
+    """Phrases d'une voix sans autre voix autour : des paires audio et texte exactes pour le clonage."""
+    lookup = _speaker_lookup(turns)
+    others = [(turn["start"] - VOICE_MARGIN_SECS, turn["end"] + VOICE_MARGIN_SECS)
+              for turn in raw_turns if turn["speaker"] not in speaker_ids]
+    clips, current = [], []
+
+    def close():
+        if current and current[-1].end - current[0].start >= VOICE_CLIP_SECS[0]:
+            clips.append((current[0].start, current[-1].end, "".join(word.word for word in current).strip()))
+        current.clear()
+
+    for word in words:
+        own = lookup(word.start, word.end)["speaker_id"] in speaker_ids
+        if not own or any(start < word.end and end > word.start for start, end in others):
+            close()
+            continue
+        if current and (word.start - current[-1].end > VOICE_GAP_SECS
+                        or word.end - current[0].start > VOICE_CLIP_SECS[1]):
+            close()
+        current.append(word)
+        if word.word.strip().endswith(SENTENCE_END) and word.end - current[0].start >= VOICE_CLIP_SECS[0]:
+            close()
+    close()
+    return clips
+
+
+def _write_voice_samples(archive_file, directory: Path, clips: list, folder: str, title: str | None) -> None:
+    """Archive LJSpeech : wavs/, metadata.csv (id|texte|texte), un extrait de reference et un mode d'emploi."""
+    with sf.SoundFile(directory / VOICE_FILE) as audio, zipfile.ZipFile(archive_file, "w") as archive:
+        rate = audio.samplerate
+
+        def add_wav(name, start, end):
+            first = max(0, int((start - VOICE_PAD_SECS) * rate))
+            audio.seek(first)
+            buffer = io.BytesIO()
+            sf.write(buffer, audio.read(int((end + VOICE_PAD_SECS) * rate) - first, dtype="int16"),
+                     rate, format="WAV", subtype="PCM_16")
+            archive.writestr(f"{folder}/{name}", buffer.getvalue())
+
+        lines = []
+        for index, (start, end, text) in enumerate(clips, 1):
+            clip_id = f"{folder}_{index:04d}"
+            add_wav(f"wavs/{clip_id}.wav", start, end)
+            text = text.replace("|", " ")
+            lines.append(f"{clip_id}|{text}|{text}")
+        archive.writestr(f"{folder}/metadata.csv", "\n".join(lines) + "\n")
+
+        start, end, text = min(clips, key=lambda clip: abs(clip[1] - clip[0] - VOICE_REFERENCE_SECS))
+        add_wav("reference.wav", start, end)
+        archive.writestr(f"{folder}/reference.txt", text + "\n")
+        total = sum(end - start for start, end, _ in clips)
+        archive.writestr(f"{folder}/LISEZMOI.txt", (
+            f"Échantillons de voix : {folder}\n"
+            f"Source : {title or 'enregistrement LEX-IA'}\n"
+            f"{len(clips)} extraits, {total / 60:.1f} min de parole seule, WAV mono {rate} Hz 16 bits.\n\n"
+            "wavs/ et metadata.csv (identifiant|texte|texte) suivent le format LJSpeech, accepté par la plupart\n"
+            "des outils d'entraînement de voix. reference.wav et reference.txt forment un extrait d'environ\n"
+            "10 secondes pour les outils qui clonent une voix à partir d'un seul exemple.\n"
+            "Le texte est celui de la transcription : relisez-le avant un entraînement.\n"
+            "À n'utiliser qu'avec l'accord de la personne enregistrée.\n"
+        ))
+
+
+# ---------------------------------------------------------------------------
 # Transcription
 # ---------------------------------------------------------------------------
 
-def transcribe_with_canary(wav_path: str, tmpdir: str, job_id: str, model) -> str:
-    chunk_paths, total_secs = split_audio(wav_path, CANARY_CHUNK_SECS, tmpdir)
-    parts = []
-    for i, chunk_path in enumerate(chunk_paths):
-        log(job_id, f"Canary - passage {i + 1}/{len(chunk_paths)}", "model")
-        answer_ids = model.generate(
-            prompts=[[{
-                "role": "user",
-                "content": f"Transcribe the following: {model.audio_locator_tag}",
-                "audio": [chunk_path],
-            }]],
-            max_new_tokens=1024,
-        )
-        parts.append(model.tokenizer.ids_to_text(answer_ids[0].cpu()).strip())
-        jobs[job_id]["processed_secs"] = min((i + 1) * CANARY_CHUNK_SECS, total_secs)
-    return " ".join(parts)
+def _window_bounds(audio) -> list[int]:
+    """Bornes de fenetres d'environ 5 minutes, coupees au passage de 0,5 s le plus calme."""
+    frame, step = SAMPLE_RATE // 2, SAMPLE_RATE // 10
+    window, search = ASR_WINDOW_SECS * SAMPLE_RATE, ASR_CUT_SEARCH_SECS * SAMPLE_RATE
+    bounds, target = [0], window
+    while target < len(audio) - search:
+        quietest = min(range(target - search, target + search - frame, step),
+                       key=lambda start: float(np.mean(audio[start:start + frame] ** 2)))
+        bounds.append(quietest + frame // 2)
+        target = bounds[-1] + window
+    bounds.append(len(audio))
+    return bounds
 
 
-def _whisper_segments(wav_path: str, language: str, diarize: bool = False):
-    return _whisper_model().transcribe(
-        wav_path, beam_size=5, language=None if language == "auto" else language,
-        vad_filter=True, word_timestamps=diarize,
-    )
-
-
-def _route_and_transcribe(wav_path, raw_wav, tmpdir, language, diarize, speaker_options, job_id,
-                          timestamps=False):
-    stream = info = None
-    if not diarize and not timestamps and language == "auto":
-        jobs[job_id]["status"] = "detecting"
-        # Whisper fournit la langue avant de consommer le generateur de segments.
-        stream, info = _whisper_segments(wav_path, language)
-    jobs[job_id]["status"] = "transcribing"
-    use_canary = language == "en" or (
-        info is not None and info.language == "en" and info.duration_after_vad > 0
-    )
-    if not diarize and not timestamps and use_canary:
-        try:
-            model = _canary_model()
-            transcript = transcribe_with_canary(wav_path, tmpdir, job_id, model)
-        except Exception:
-            app.logger.exception("Transcription Canary indisponible")
-            log(job_id, "Canary indisponible, transcription avec Whisper.", "info")
-            jobs[job_id]["processed_secs"] = 0
+def _timed_words(aligned: dict, start: float, end: float) -> list:
+    """
+    Mots horodates d'une fenetre. L'alignement omet la ponctuation isolee (" ?" en francais)
+    et les mots qu'il ne sait pas placer : ils sont rattaches au mot precedent pour garder tout le texte.
+    """
+    chunks = iter(aligned["chunks"])
+    chunk = next(chunks, None)
+    words, pending = [], ""
+    for token in aligned["text"].split():
+        if chunk is not None and chunk["text"] == token:
+            words.append(SimpleNamespace(start=start + chunk["timestamp"][0], end=start + chunk["timestamp"][1],
+                                         word=pending + " " + token))
+            pending = ""
+            chunk = next(chunks, None)
+        elif words:
+            words[-1].word += " " + token
         else:
-            return transcript, "en", "Canary-Qwen-2.5B"
+            pending += " " + token
+    if pending:
+        words.append(SimpleNamespace(start=start, end=end, word=pending))
+    return words
 
-    if stream is None:
-        stream, info = _whisper_segments(wav_path, language, diarize)
-    whisper_segments = []
-    for segment in stream:
-        whisper_segments.append(segment)
-        jobs[job_id]["processed_secs"] = segment.end
-    diar_segments = None
+
+# Une phrase francaise ne s'acheve pas sur ces mots : un point apres eux marque une phrase interrompue.
+# Les mots qui peuvent finir une phrase ("avec", "si", "qui", "aussi", "nous") n'y figurent pas.
+INTERRUPTED_LAST_WORDS = frozenset({
+    "le", "la", "les", "l'", "un", "une", "des", "du", "de", "d'", "au", "aux", "à", "par", "sur", "sous",
+    "dans", "en", "vers", "chez", "entre", "et", "ou", "mais", "donc", "car", "que", "qu'", "parce",
+    "puisque", "lorsque", "comme", "je", "j'", "tu", "il", "elle", "on", "ils", "elles", "me", "te", "se",
+    "ce", "c'est", "cette", "cet", "ces", "mon", "ma", "mes", "ton", "ta", "tes", "son", "sa", "ses",
+    "notre", "nos", "votre", "vos", "leurs",
+})
+
+
+def _mark_interruptions(words) -> None:
+    """Remplace par "..." le point pose apres un mot qui ne peut pas finir une phrase en francais."""
+    for word in words:
+        text = word.word.rstrip()
+        if text.endswith(".") and not text.endswith(".."):
+            last = text[:-1].strip()
+            # Un sigle en capitales ("le LA.") n'est pas un article.
+            normalized = last.lower().replace("\N{RIGHT SINGLE QUOTATION MARK}", "'")
+            if not last.isupper() and normalized in INTERRUPTED_LAST_WORDS:
+                word.word = text[:-1] + "..."
+
+
+def _transcribe_words(wav_path: str, language: str, job_id: str | None = None) -> list:
+    """Transcrit en mode clean et renvoie les mots avec leur debut et leur fin en secondes."""
+    import torch
+
+    processor, model = _asr_model()
+    audio, _ = sf.read(wav_path, dtype="float32")
+    code = None if language == "auto" else language
+    bounds = _window_bounds(audio)
+    words = []
+    for start, end in zip(bounds, bounds[1:]):
+        inputs = processor.apply_transcription_request(
+            audio[start:end], language=code, transcript_mode="clean",
+        ).to(model.device, dtype=model.dtype)
+        with torch.inference_mode():
+            outputs = model.generate(**inputs, return_alignment_logits=True)
+        texts = processor.decode(outputs.sequences, skip_special_tokens=True,
+                                 audio_chunk_index=inputs["audio_chunk_index"])
+        aligned = processor.align_word_timestamps(texts, outputs.alignment_logits, inputs["attention_mask"],
+                                                  language=code, audio_chunk_index=inputs["audio_chunk_index"])[0]
+        if aligned["alignment_error"]:
+            app.logger.warning("Horodatage approximatif : %s", aligned["alignment_error"])
+        words += _timed_words(aligned, start / SAMPLE_RATE, end / SAMPLE_RATE)
+        if job_id:
+            jobs[job_id]["processed_secs"] = end / SAMPLE_RATE
+    if language in ("fr", "auto"):
+        _mark_interruptions(words)
+    return words
+
+
+def _transcribe_and_diarize(wav_path, raw_wav, language, diarize, speaker_options, job_id):
+    jobs[job_id]["status"] = "transcribing"
+    words = _transcribe_words(wav_path, language, job_id)
+    # Le modele ne renvoie pas la langue detectee.
+    detected_lang = None if language == "auto" else language
+    diarization = None
     if diarize:
         jobs[job_id]["status"] = "diarizing"
         try:
-            diar_segments = diarize_audio(raw_wav, job_id, speaker_options)
+            diarization = diarize_audio(raw_wav, job_id, speaker_options)
         except Exception:
             app.logger.exception("Détection des voix indisponible pour le job %s", job_id)
             jobs[job_id]["diarization_warning"] = (
@@ -609,16 +935,24 @@ def _route_and_transcribe(wav_path, raw_wav, tmpdir, language, diarize, speaker_
             )
             log(job_id, "La transcription est conservée sans attribution des voix.", "info")
 
-    segments = _build_segments(whisper_segments, diar_segments)
+    turns = diarization["diarization_turns"] if diarization is not None else None
+    segments = _build_segments(words, turns)
     jobs[job_id]["segments"] = segments
-    if diar_segments is None:
-        return "\n".join(seg["text"] for seg in segments), info.language, "Whisper large-v3"
+    # Tous les mots horodates, acquiescements compris : page de lecture exportee et echantillons de voix.
+    try:
+        (_job_directory(job_id) / WORDS_FILE).write_text(json.dumps(
+            [[round(word.start, 3), round(word.end, 3), word.word] for word in words], ensure_ascii=False,
+        ), encoding="utf-8")
+    except OSError:
+        app.logger.exception("Mots horodates non sauvegardes pour le job %s", job_id)
+    if diarization is None:
+        return "\n".join(seg["text"] for seg in segments), detected_lang, ASR_LABEL
 
-    speaker_meta = _build_speaker_meta(segments, diar_segments)
+    speaker_meta = _build_speaker_meta(segments, turns, diarization["diarization_overlaps"])
     jobs[job_id].update(speakers=speaker_meta, diarized=True,
-                        speaker_options=speaker_options, diarization_turns=diar_segments)
-    _save_speaker_clips(job_id, speaker_meta, raw_wav)
-    return _diarized_transcript(segments), info.language, "Whisper large-v3 + Diarisation"
+                        speaker_options=speaker_options, **diarization)
+    return (_diarized_transcript(segments, diarization["diarization_overlaps"]),
+            detected_lang, ASR_LABEL + " + Diarisation")
 
 
 def _save_job_audio(job_id: str, wav_path: str) -> None:
@@ -638,31 +972,46 @@ def _save_job_audio(job_id: str, wav_path: str) -> None:
 
 
 def _transcribe_source(job_id, src, tmpdir, language, preprocess, diarize, test_mode, speaker_options,
-                       timestamps):
+                       clip_start=0, clip_end=None):
     job = jobs[job_id]
     job["status"] = "preparing"
     raw_wav = os.path.join(tmpdir, "audio.wav")
+    limit = clip_end - clip_start if clip_end is not None else test_mode or MAX_AUDIO_SECONDS + 1
     try:
-        convert_to_wav(src, raw_wav, test_mode or MAX_AUDIO_SECONDS + 1)
+        convert_to_wav(src, raw_wav, limit, start=clip_start)
     except subprocess.CalledProcessError:
         _fail_job(job_id, "Format audio non reconnu par FFmpeg.")
         return
     duration = sf.info(raw_wav).duration
     if not 0 < duration <= MAX_AUDIO_SECONDS:
-        _fail_job(job_id, "L'audio est vide ou dépasse la durée maximale de 4 heures.")
+        message = "Aucun audio dans cet extrait. Vérifiez ses repères de temps." if not duration and (
+            clip_start or clip_end is not None
+        ) else "L'audio est vide ou dépasse la durée maximale de 4 heures."
+        _fail_job(job_id, message)
         return
     job.update(duration_secs=round(duration, 2), test_mode=test_mode)
+    if clip_start or clip_end is not None:
+        job["source_range"] = {"start": clip_start, "end": round(clip_start + duration, 3)}
     wav_path = raw_wav
     if preprocess:
         wav_path = os.path.join(tmpdir, "processed.wav")
         shutil.copyfile(raw_wav, wav_path)
         preprocess_audio(wav_path, job_id)
+    if diarize:
+        # Copie a la frequence d'origine : les echantillons de voix ne doivent pas etre degrades a 16 kHz.
+        try:
+            convert_to_wav(src, _job_directory(job_id) / VOICE_FILE, limit, start=clip_start, sample_rate=None)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            app.logger.warning("Audio d'origine non conserve pour le job %s", job_id)
 
     job["status"] = "waiting_gpu"
     with gpu_lock:
-        transcript, detected_lang, model_used = _route_and_transcribe(
-            wav_path, raw_wav, tmpdir, language, diarize, speaker_options, job_id, timestamps
+        transcript, detected_lang, model_used = _transcribe_and_diarize(
+            wav_path, raw_wav, language, diarize, speaker_options, job_id
         )
+    job["voice_samples_available"] = _voice_samples_ready(_job_directory(job_id)) and job["diarized"]
+    if job["speakers"]:
+        _save_speaker_clips(job_id, job["speakers"], raw_wav)
     _save_job_audio(job_id, wav_path)
     if job["segments"]:
         try:
@@ -720,17 +1069,33 @@ def run_rediarization(job_id, source, original_segments, speaker_options):
         with gpu_lock:
             job["status"] = "diarizing"
             try:
-                turns = diarize_audio(source, job_id, speaker_options)
+                diarization = diarize_audio(source, job_id, speaker_options)
             except Exception:
                 app.logger.exception("Détection des voix indisponible pour le job %s", job_id)
                 _fail_job(job_id, "La détection des voix a échoué. Vérifiez-la dans les réglages avancés de la page principale.")
                 return
+        turns = diarization["diarization_turns"]
         lookup = _speaker_lookup(turns)
         segments = [{**seg, **lookup(seg["start"], seg["end"])} for seg in original_segments]
-        speakers = _build_speaker_meta(segments, turns)
+        speakers = _build_speaker_meta(segments, turns, diarization["diarization_overlaps"])
         _save_speaker_clips(job_id, speakers, source)
-        job.update(segments=segments, speakers=speakers, diarized=True, transcript=_diarized_transcript(segments),
-                   diarization_turns=turns, status="done")
+        transcript = _diarized_transcript(segments, diarization["diarization_overlaps"])
+        job.update(segments=segments, speakers=speakers, diarized=True, transcript=transcript,
+                   status="done", **diarization)
+    finally:
+        source.unlink(missing_ok=True)
+
+
+def run_voice_review(job_id, source, analysis, confirmed):
+    from voice_review import review_voices
+
+    job = jobs[job_id]
+    try:
+        job["status"] = "waiting_gpu"
+        with gpu_lock:
+            job["status"] = "diarizing"
+            result = review_voices(source, analysis, confirmed, _get_diarization_pipeline()._embedding)
+        job.update(voice_review=result, status="done")
     finally:
         source.unlink(missing_ok=True)
 
@@ -914,7 +1279,7 @@ def _read_int(data, key, default, form, low, high):
     if form and isinstance(value, str):
         if value == "":
             return default
-        if value.isascii() and value.isdecimal() and len(value) <= 5:
+        if value.isascii() and value.isdecimal() and len(value) <= 6:
             value = int(value)
     if type(value) is not int or not low <= value <= high:
         raise ValueError(f"{key} doit être un entier de {low} à {high}.")
@@ -945,12 +1310,21 @@ def _read_options(data, form=False):
     speakers = _read_speaker_options(data, form)
     if speakers and not diarize:
         raise ValueError("Le nombre de locuteurs nécessite la diarisation.")
+    clip_start = _read_int(data, "clip_start", 0, form, 0, MAX_CLIP_POSITION)
+    clip_end = _read_int(data, "clip_end", None, form, 1, MAX_CLIP_POSITION) if "clip_end" in data else None
+    test_mode = _read_int(data, "test_mode", 0, form, 0, MAX_AUDIO_SECONDS)
+    if clip_end is not None and not 0 < clip_end - clip_start <= MAX_AUDIO_SECONDS:
+        raise ValueError("La fin doit suivre le début. Un extrait peut durer jusqu’à 4 heures.")
+    if test_mode and (clip_start or clip_end is not None):
+        raise ValueError("Choisissez un extrait ou un test du début.")
     return {
         "language": _read_language(data),
-        "preprocess": _read_bool(data, "preprocess", True, form),
+        # Le debruitage fait perdre a la transcription ponctuation et mots : il reste une option.
+        "preprocess": _read_bool(data, "preprocess", False, form),
         "diarize": diarize,
-        "test_mode": _read_int(data, "test_mode", 0, form, 0, MAX_AUDIO_SECONDS),
-        "timestamps": _read_bool(data, "timestamps", False, form),
+        "test_mode": test_mode,
+        "clip_start": clip_start,
+        "clip_end": clip_end,
         "speaker_options": speakers,
     }
 
@@ -1032,10 +1406,40 @@ def rediarize(job_id):
             return jsonify({"error": "Un résultat horodaté avec son audio source est nécessaire."}), 409
         segments = source_job["segments"]
         job = _new_job(source_job["title"], kind="rediarization")
-        job.update(speaker_options=speaker_options, duration_secs=source_job["duration_secs"],
-                   language=source_job["language"], model_used=source_job["model_used"])
+        job.update(source_job_id=job_id, speaker_options=speaker_options, duration_secs=source_job["duration_secs"],
+                   language=source_job["language"], model_used=source_job["model_used"],
+                   source_range=source_job["source_range"])
     return _start_job(run_rediarization, (segments, speaker_options), slots=transcription_slots,
                       job=job, source_audio=_job_directory(job_id) / "source.wav")
+
+
+@app.route("/review-voices/<job_id>", methods=["POST"])
+def start_voice_review(job_id):
+    request.max_content_length = 8192
+    try:
+        data = _json_object()
+        analysis_id = data.get("analysis_id", job_id)
+        confirmed = data.get("confirmed", [])
+        if (not isinstance(analysis_id, str) or len(analysis_id) > 64
+                or not isinstance(confirmed, list)
+                or any(not isinstance(voice, str) or len(voice) > 100 for voice in confirmed)):
+            raise ValueError("Références vocales invalides.")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    with jobs_lock:
+        source_job = jobs.get(job_id)
+        analysis = jobs.get(analysis_id)
+        if (source_job is None or analysis is None
+                or (analysis_id != job_id and analysis.get("source_job_id") != job_id)):
+            return jsonify({"error": "Détection des voix introuvable ou expirée."}), 404
+        if (source_job["status"] != "done" or not source_job["rediarize_available"]
+                or analysis["status"] != "done" or not analysis["diarized"]
+                or not analysis["diarization_raw_turns"] or len(analysis["speakers"]) < 2):
+            return jsonify({"error": "L’audio source et au moins deux voix détectées sont nécessaires."}), 409
+        if not set(confirmed).issubset(speaker["id"] for speaker in analysis["speakers"]):
+            return jsonify({"error": "Un extrait confirmé ne correspond plus à cette détection."}), 400
+    return _start_job(run_voice_review, (analysis, set(confirmed)), slots=transcription_slots,
+                      job=_new_job(kind="voice_review"), source_audio=_job_directory(job_id) / "source.wav")
 
 
 @app.route("/status/<job_id>")
@@ -1051,8 +1455,9 @@ def status(job_id):
             snapshot["logs"] = list(logs)
         snapshot.pop("log_count")
     if summary:
-        for key in ("transcript", "segments", "speakers", "diarization_turns"):
-            snapshot.pop(key)
+        for key in ("transcript", "segments", "speakers", "diarization_turns", "diarization_raw_turns",
+                    "diarization_overlaps", "voice_review"):
+            snapshot.pop(key, None)
     return jsonify(snapshot)
 
 
@@ -1147,6 +1552,174 @@ def speaker_audio(job_id, speaker_id):
     return send_file(path, mimetype="audio/mpeg")
 
 
+@app.route("/voice-signatures/<uuid:job_id>")
+def voice_signatures(job_id):
+    job_id = str(job_id)
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None or job["status"] != "done" or not job["diarized"]:
+            return jsonify(error="Détection des voix indisponible ou expirée."), 404
+        vectors = _speaker_vectors.get(job_id, {})
+    response = jsonify(model=VOICE_VECTOR_MODEL, voices=vectors)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/voice-samples/<uuid:job_id>")
+def voice_samples(job_id):
+    """Echantillons d'une voix (ou de plusieurs voix fusionnees) pour le clonage, en archive ZIP."""
+    job_id = str(job_id)
+    voices = set(request.args.get("voices", "").split(","))
+    name = request.args.get("name", "").strip()[:100]
+    with jobs_lock:
+        analysis = jobs.get(job_id)
+        if analysis is None or analysis["status"] != "done" or not analysis["diarized"]:
+            return jsonify(error="Détection des voix introuvable ou expirée."), 404
+        labels = {speaker["id"]: speaker["label"] for speaker in analysis["speakers"]}
+        if not voices <= set(labels):
+            return jsonify(error="Cette voix ne correspond plus à la détection affichée."), 400
+        directory = _job_directory(analysis.get("source_job_id") or job_id)
+        turns = analysis["diarization_turns"]
+        raw_turns = analysis["diarization_raw_turns"] or turns
+        title = analysis["title"]
+    if not _voice_samples_ready(directory):
+        return jsonify(error="Échantillons indisponibles : ils sont gardés 24 heures pour les transcriptions "
+                             "avec détection des voix."), 404
+    try:
+        words = [SimpleNamespace(start=start, end=end, word=word)
+                 for start, end, word in json.loads((directory / WORDS_FILE).read_text(encoding="utf-8"))]
+    except (OSError, ValueError):
+        app.logger.exception("Mots horodates illisibles pour le job %s", job_id)
+        return jsonify(error="Échantillons indisponibles pour ce résultat."), 500
+    clips = _voice_clips(words, turns, raw_turns, voices)
+    if not clips:
+        return jsonify(error="Aucun passage d’au moins 2 secondes où cette voix parle seule."), 404
+
+    folder = re.sub(r"[^\w-]+", "_", name or labels[min(voices)]).strip("_")[:60] or "voix"
+    archive = tempfile.TemporaryFile(dir=JOB_ROOT)
+    try:
+        _write_voice_samples(archive, directory, clips, folder, title)
+    except (OSError, RuntimeError, zipfile.BadZipFile):
+        archive.close()
+        app.logger.exception("Echantillons de voix impossibles pour le job %s", job_id)
+        return jsonify(error="La préparation des échantillons a échoué. Consultez le journal du serveur."), 500
+    archive.seek(0)
+    response = send_file(archive, mimetype="application/zip", as_attachment=True, download_name=f"voix_{folder}.zip")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+PLAYER_TEMPLATE = Path(__file__).with_name("export") / "player.html"
+PLAYER_REQUEST_LIMIT = 16 * 1024 * 1024
+PLAYER_MAX_SEGMENTS = 50_000
+
+
+def _read_player_segments(data) -> list[dict]:
+    """Passages corriges envoyes par la page : temps, texte, nom de la voix et chevauchement signale."""
+    segments = data.get("segments")
+    if not isinstance(segments, list) or not 0 < len(segments) <= PLAYER_MAX_SEGMENTS:
+        raise ValueError("Transcription invalide.")
+    result = []
+    for segment in segments:
+        if not isinstance(segment, dict):
+            raise ValueError("Transcription invalide.")
+        start, end = segment.get("start"), segment.get("end")
+        text, speaker = segment.get("text"), segment.get("speaker")
+        times_ok = all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+                       for value in (start, end)) and 0 <= start <= end
+        if (not times_ok or not isinstance(text, str) or len(text) > 20_000
+                or not (speaker is None or isinstance(speaker, str) and len(speaker) <= 100)):
+            raise ValueError("Transcription invalide.")
+        result.append({"start": start, "end": end, "text": text, "speaker": speaker or None,
+                       "simultaneous": segment.get("simultaneous") is True})
+    return result
+
+
+def _attach_player_words(directory: Path, segments: list[dict]) -> None:
+    """Ajoute les mots horodates aux passages dont le texte n'a pas ete corrige."""
+    try:
+        saved = json.loads((directory / WORDS_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        app.logger.exception("Mots horodates illisibles dans %s", directory.name)
+        return
+    # Memes phrases que le texte affiche : les acquiescements retires n'y sont pas.
+    kept = [word for sentence in _sentences([SimpleNamespace(start=start, end=end, word=text)
+                                             for start, end, text in saved]) for word in sentence]
+    index = 0
+    for segment in sorted(segments, key=lambda item: item["start"]):
+        while index < len(kept) and kept[index].start < segment["start"] - 0.005:
+            index += 1
+        inside = []
+        while index < len(kept) and kept[index].end <= segment["end"] + 0.005:
+            inside.append(kept[index])
+            index += 1
+        if inside and "".join(word.word for word in inside).strip() == segment["text"]:
+            segment["words"] = [[word.start, word.end, word.word.strip()] for word in inside]
+
+
+def _player_audio(directory: Path) -> bytes:
+    """Audio MP3 mono de la page exportee, depuis la meilleure source gardee pour ce resultat."""
+    source = next((directory / name for name in (VOICE_FILE, "source.wav", "audio.mp3")
+                   if (directory / name).is_file()), None)
+    if source is None:
+        raise FileNotFoundError(directory)
+    return subprocess.run(
+        [FFMPEG_BIN, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(source),
+         "-map", "0:a:0", "-ac", "1", "-b:a", "64k", "-f", "mp3", "pipe:1"],
+        capture_output=True, check=True, timeout=MEDIA_TIMEOUT,
+    ).stdout
+
+
+def _render_player(title: str, duration, segments: list[dict], audio: bytes) -> str:
+    data = json.dumps({"id": str(uuid.uuid4()), "title": title, "duration": duration,
+                       "exported": datetime.now().strftime("%d/%m/%Y"), "segments": segments},
+                      ensure_ascii=False)
+    # Le JSON est place dans une balise script : aucun "<" ne doit pouvoir la refermer.
+    values = {"TITLE": html.escape(title), "DATA": data.replace("<", "\\u003c"),
+              "AUDIO": base64.b64encode(audio).decode("ascii")}
+    # Remplacement en une passe : un texte transcrit ne peut pas injecter un autre champ.
+    return re.sub(r"__LEXIA_(TITLE|DATA|AUDIO)__", lambda match: values[match.group(1)],
+                  PLAYER_TEMPLATE.read_text(encoding="utf-8"))
+
+
+@app.route("/export-player/<uuid:job_id>", methods=["POST"])
+def export_player(job_id):
+    """Page HTML autonome : audio inclus, texte qui suit la lecture, corrections et telechargements."""
+    request.max_content_length = PLAYER_REQUEST_LIMIT
+    job_id = str(job_id)
+    try:
+        data = _json_object()
+        segments = _read_player_segments(data)
+        title = data.get("title")
+        if title is not None and (not isinstance(title, str) or len(title) > 200):
+            raise ValueError("Titre invalide.")
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None or job["status"] != "done" or job["kind"] != "transcription":
+            return jsonify(error="Résultat introuvable ou expiré."), 404
+        title = (title or job["title"] or "Transcription").strip() or "Transcription"
+        duration = job["duration_secs"]
+    directory = _job_directory(job_id)
+    try:
+        audio = _player_audio(directory)
+    except FileNotFoundError:
+        return jsonify(error="L’audio de ce résultat n’est plus disponible."), 404
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        app.logger.exception("Encodage de la page d'ecoute impossible pour le job %s", job_id)
+        return jsonify(error="La préparation de l’audio a échoué. Consultez le journal du serveur."), 500
+    _attach_player_words(directory, segments)
+    page = _render_player(title, duration, segments, audio)
+    safe = re.sub(r"[^\w-]+", "_", title).strip("_")[:80] or "transcription"
+    response = send_file(io.BytesIO(page.encode("utf-8")), mimetype="text/html", as_attachment=True,
+                         download_name=f"{safe}.html")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/api/transcribe-live", methods=["POST", "OPTIONS"])
 def transcribe_live():
     if request.method == "OPTIONS":
@@ -1188,11 +1761,12 @@ def transcribe_live():
             if not gpu_lock.acquire(blocking=False):
                 return jsonify({"error": "GPU occupé. Réessayez dans un instant."}), 503
             try:
-                segments, info = _whisper_segments(wav_path, language)
-                transcript = "\n".join(seg.text.strip() for seg in segments)
+                words = _transcribe_words(wav_path, language)
             finally:
                 gpu_lock.release()
-            return jsonify(transcript=transcript, language=info.language, duration_secs=round(duration, 2))
+            transcript = "\n".join(segment["text"] for segment in _build_segments(words))
+            return jsonify(transcript=transcript, language=None if language == "auto" else language,
+                           duration_secs=round(duration, 2))
     except HTTPException:
         raise
     except subprocess.TimeoutExpired:
@@ -1205,15 +1779,18 @@ def transcribe_live():
 
 
 if __name__ == "__main__":
-    from waitress import serve
+    from waitress import create_server
 
     ensure_port_free(SERVER_PORT)
     JOB_ROOT.mkdir(parents=True, exist_ok=True)
+    print(f"{_restore_results()} résultat(s) des dernières 24 heures rechargé(s).")
     if not shutil.which(FFMPEG_BIN):
         sys.exit("FFmpeg est introuvable dans le PATH.")
     _update_ytdlp()
-    print("Chargement de Whisper large-v3...")
-    _whisper_model()
+    print(f"Chargement de {ASR_LABEL}...")
+    _asr_model()
     threading.Thread(target=_cleanup_loop, daemon=True).start()
-    serve(app, host="0.0.0.0", port=SERVER_PORT, threads=8,
-          max_request_body_size=app.config["MAX_CONTENT_LENGTH"], connection_limit=50)
+    server = create_server(app, host="0.0.0.0", port=SERVER_PORT, threads=8,
+                           max_request_body_size=app.config["MAX_CONTENT_LENGTH"], connection_limit=50)
+    print(f"Serveur LEX-IA prêt sur http://localhost:{SERVER_PORT}", flush=True)
+    server.run()

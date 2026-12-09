@@ -39,14 +39,11 @@ When accessed from another device on the LAN: `http://<IP_OF_GPU_MACHINE>:5000`
 
 ## Transcription Models
 
-LEX-IA uses two ASR models internally:
-
-- **Whisper large-v3** (faster-whisper / CTranslate2) - multilingual, used for all
-  live transcription and when diarization is enabled
-- **Canary-Qwen-2.5B** (NVIDIA NeMo) - English only, used for longer English files
-  via the async pipeline
-
-The live endpoint always uses Whisper for lowest latency.
+LEX-IA uses **Cohere Transcribe 2** (`CohereLabs/cohere-transcribe-2.0`, 2B parameters,
+Apache 2.0) for every transcription, in its `clean` mode: fillers such as "euh" and
+repeated words are left out. It supports the 14 languages listed by `/languages`, times
+every word, and does not return the language it detected: `language` is the requested
+code, or `null` with `"auto"`.
 
 ---
 
@@ -85,7 +82,7 @@ No job ID, no polling required.
 | Field           | Type   | Description                                  |
 |-----------------|--------|----------------------------------------------|
 | `transcript`    | string | Full transcribed text. Empty string if no speech detected. |
-| `language`      | string | Detected or confirmed language code.         |
+| `language`      | string or null | Requested language code, `null` with `"auto"`. |
 | `duration_secs` | float  | Duration of the audio that was processed (seconds). |
 
 #### Error Responses
@@ -191,18 +188,19 @@ No parameters.
 ```json
 {
   "auto": "Détection automatique",
-  "en":   "Anglais",
   "fr":   "Français",
+  "en":   "Anglais",
   "de":   "Allemand",
   "es":   "Espagnol",
   "it":   "Italien",
   "pt":   "Portugais",
   "nl":   "Néerlandais",
   "pl":   "Polonais",
-  "ru":   "Russe",
+  "el":   "Grec",
   "zh":   "Chinois",
   "ja":   "Japonais",
   "ko":   "Coréen",
+  "vi":   "Vietnamien",
   "ar":   "Arabe"
 }
 ```
@@ -222,7 +220,7 @@ Queues a transcription job for a YouTube video. Returns immediately with a
 {
   "url":        "https://www.youtube.com/watch?v=...",
   "language":   "auto",
-  "preprocess": true,
+  "preprocess": false,
   "diarize":    false,
   "test_mode":  0
 }
@@ -232,15 +230,17 @@ Queues a transcription job for a YouTube video. Returns immediately with a
 |--------------|---------|----------|---------|------------------------------------------------|
 | `url`        | string  | yes      | -       | YouTube video URL.                             |
 | `language`   | string  | no       | `"auto"` | Language code or `"auto"`.                    |
-| `preprocess` | boolean | no       | `true`  | Apply DSP audio preprocessing.                 |
+| `preprocess` | boolean | no       | `false` | Apply DSP noise reduction. Off by default: it can make the model drop punctuation and words. |
 | `diarize`    | boolean | no       | `false` | Enable speaker diarization (requires HF_TOKEN).|
-| `timestamps` | boolean | no | `false` | Force Whisper even for English and return timed segments when speech is found. |
 | `test_mode`  | integer | no       | `0`     | Truncate audio to N seconds (0 = full audio).  |
+| `clip_start` | integer | no | `0` | Excerpt start in seconds, from 0 to 359999. |
+| `clip_end` | integer | no | omitted | Excerpt end in seconds, from 1 to 359999. Omit to process through the end. |
 | `num_speakers` | integer | no | omitted | Exact speaker count, from 1 to 20, when diarization is enabled. |
 | `min_speakers` | integer | no | omitted | Optional lower bound, from 1 to 20. |
 | `max_speakers` | integer | no | omitted | Optional upper bound, from 1 to 20. |
 
 Specify either the exact count or the bounds. Invalid combinations return HTTP `400`.
+An excerpt may last up to four hours. A custom range cannot be combined with a nonzero `test_mode`.
 When four transcriptions have already been admitted, new requests return `429`.
 
 #### Response `200 OK`
@@ -269,12 +269,11 @@ Queues a transcription job for a local audio/video file upload.
 |--------------|---------|----------|----------|------------------------------------------------|
 | `file`       | file    | yes      | -        | Audio/video file (MP3, WAV, MP4, MKV, AVI, WebM, etc.). |
 | `language`   | string  | no       | `"auto"` | Language code or `"auto"`.                    |
-| `preprocess` | string  | no       | `"true"` | `"true"` / `"false"`.                         |
+| `preprocess` | string  | no       | `"false"` | `"true"` / `"false"`. Off by default, see above. |
 | `diarize`    | string  | no       | `"false"` | `"true"` to enable speaker diarization.      |
 | `test_mode`  | string  | no       | `"0"`    | Truncate to N seconds for testing.             |
 
-The same speaker count fields are accepted as decimal strings in the multipart form.
-`timestamps` accepts the string `"true"` or `"false"`.
+The speaker count and excerpt fields are accepted as decimal strings in the multipart form.
 
 #### Response `200 OK`
 
@@ -296,7 +295,7 @@ Returns the full state of a queued or completed job.
   "title":           "My recording.mp3",
   "transcript":      "Full transcribed text...",
   "language":        "fr",
-  "model_used":      "Whisper large-v3",
+  "model_used":      "Cohere Transcribe 2",
   "diarized":        false,
   "audio_available": true,
   "test_mode":       0,
@@ -320,13 +319,12 @@ Returns the full state of a queued or completed job.
 | `"downloading"` | Downloading audio from YouTube.                 |
 | `"preparing"` | Converting or preprocessing the audio.          |
 | `"waiting_gpu"` | Waiting for the GPU.                          |
-| `"detecting"`  | Running language detection pass.                 |
 | `"transcribing"` | Model is running inference.                    |
 | `"diarizing"` | Identifying speakers.                           |
 | `"done"`       | Transcription complete. `transcript` is populated. |
 | `"error"`      | Failed. See `error` field for reason.            |
 
-**`segments`** (when Whisper was used, not Canary):
+**`segments`** (one sentence per segment without diarization):
 ```json
 [
   { "start": 0.0, "end": 3.5, "text": "First sentence.", "speaker": null },
@@ -334,11 +332,30 @@ Returns the full state of a queued or completed job.
 ]
 ```
 
+Sentences made only of backchannels or hesitations ("Ouais.", "Hum.", "Oui, d'accord.")
+are left out of the text and of the segments, with or without diarization, unless they
+follow a question: then they are an answer and are kept.
+Diarized segments are passages: words are attributed by sentence, a voice switch of
+fewer than three words inside a sentence is treated as attribution noise, a voice can
+only change inside a sentence on a capitalized word (the model capitalizes the start of
+a new speaking turn), otherwise the sentence takes its majority voice, a word between
+two turns takes the voice of a turn ending or starting within 2 seconds, and successive
+sentences of the same voice are joined while pauses stay under 1.5 s and the passage under
+30 s. The diarized `transcript` reads like a clerk's record: one paragraph per speaking
+turn, separated by a blank line, in the form `LOCUTEUR 1 (01:20) : text` (start time,
+`h:mm:ss` past one hour). A turn that stops mid-sentence ends with `...`, and
+`(propos simultanés)` follows the passage during which both voices speak for at least 1 s.
 Diarized segments also include a stable `speaker_id` within the job. The corresponding
 speaker metadata includes `speech_secs`. `diarization_turns` contains the exclusive
-speaker intervals produced by the pipeline for evaluation. Use `?summary=1` to omit
-transcript, segments, speakers, diarization turns and logs while polling. The summary
+speaker intervals used for text attribution. `diarization_raw_turns` contains all
+speaker intervals as `{start, end, speaker}`, including simultaneous speech, and is
+`null` when speaker detection did not complete. `diarization_overlaps` lists the
+`{start, end}` intervals with at least two speakers detected. `?summary=1` omits
+transcript, segments, speakers, diarization data and logs while polling. The summary
 includes `processed_secs` when available.
+
+For an excerpt, `source_range` contains `{start, end}` in seconds relative to the
+original media. Transcript and subtitle timings are relative to the excerpt audio.
 
 If speaker detection fails after transcription succeeds, the status remains `done`.
 `diarization_warning` contains a user-facing explanation. The transcript and timed
@@ -503,6 +520,67 @@ share the exact timings and order of the original result. Apply only the new
 `speaker_id` and `speaker` fields when an editor already holds corrected text.
 Fetch speaker clips using the new ID and the playback MP3 using the original ID.
 
+### 13. `GET /voice-signatures/<job_id>` - Fetch temporary speaker vectors
+
+For a completed diarization, returns `{model, voices}` where `voices` maps
+speaker IDs to normalized feature vectors. Compare only vectors with the same
+`model` identifier. Speakers with less than five seconds of detected solo speech
+are skipped. Unavailable or expired jobs return `404`.
+
+The server returns this endpoint with `Cache-Control: no-store`. Job vectors
+expire with the job. The interface stores user-selected profiles in the current
+browser and compares them locally. Profiles are only saved by an explicit action.
+
+### 14. `POST /review-voices/<job_id>` - Compare speaker passages with references
+
+Send `{}` to review the original diarization. After a recalculation, set
+`analysis_id` to the ID returned by `/rediarize` for this recording. Optionally
+send `confirmed`, an array of speaker IDs whose preview clips have been checked
+by the listener. This requires retained source audio and at least two detected
+speakers in the selected analysis.
+
+Poll the returned `job_id` as usual. The completed `voice_review` job contains
+`voice_review` with `reference_speakers`, `checked_passages`, `suggestions`, and
+`uncertain_passages` (`{index, from}` entries for ambiguous assignments).
+Each suggestion has `kind` (`merge` or `passage`), `from` and `to` speaker IDs,
+and `passage` and `reference` time ranges in seconds. For `passage`, `index` is
+the zero-based segment position and `from` may be `null`. The server leaves the
+transcript and speaker assignments intact. Polling with `?summary=1` omits
+`voice_review`.
+
+### 15. `GET /voice-samples/<job_id>?voices=<ids>&name=<name>` - Download voice samples
+
+Returns a ZIP of every passage where the given voice speaks alone, for voice
+cloning. `job_id` is the diarization shown (the transcription job, or the ID
+returned by `/rediarize`). `voices` is a comma-separated list of speaker IDs,
+several when voices were merged. `name` names the folder and files.
+
+A passage is 2 to 15 s of consecutive words of that voice, cut at sentence ends
+and pauses over 0.5 s, and kept only when no other voice, overlaps included, is
+heard within 0.2 s. The archive follows the LJSpeech layout: `wavs/` (mono WAV,
+16-bit, at the sample rate of the original recording), `metadata.csv`
+(`id|text|text`, text from the transcription), `reference.wav` and
+`reference.txt` (the passage closest to 10 s), and `LISEZMOI.txt`.
+
+Available while `voice_samples_available` is true: transcriptions with voice
+detection keep the original-rate audio and the timed words for 24 hours.
+Returns `404` when unavailable or when no passage is long enough, `400` for an
+unknown speaker ID.
+
+### 16. `POST /export-player/<job_id>` - Download a standalone listening page
+
+Builds one self-contained HTML file: the audio (MP3 mono 64 kbit/s, embedded),
+the transcript and a player. It opens offline in any browser. Clicking a word or
+a speaker name seeks the audio; during playback the word heard is highlighted and
+followed. Readers can correct the text (kept in their browser's local storage) and
+download the audio, the transcript (`.txt`, clerk format) or both (`.zip`).
+
+Body: `{"title": "...", "segments": [{"start", "end", "text", "speaker", "simultaneous"}]}`,
+the segments as displayed (corrected text, speaker names). `job_id` is the
+transcription job. Word timings are added to every segment whose text still
+matches the transcription; a corrected segment seeks to its start. Returns
+`404` when the job or its audio has expired, `400` for an invalid body.
+
 ## Error Format
 
 All error responses follow the same structure:
@@ -555,7 +633,7 @@ All error responses follow the same structure:
   LAN use only.
 - **Concurrent requests:** The GPU handles one inference operation at a time.
   Use the batch endpoint for recordings longer than two minutes.
-- **Cold start:** Whisper loads before readiness. Canary and Community-1 load on
-  their first use, so their first job can take longer.
+- **Cold start:** Cohere Transcribe 2 loads before readiness. Community-1 loads on
+  its first use, so the first diarized job can take longer.
 - **Server address:** LEX-IA listens on `0.0.0.0:5000`. Find the host machine's
   LAN IP with `ipconfig` (Windows) or `ip addr` (Linux).

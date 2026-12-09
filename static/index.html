@@ -76,14 +76,10 @@
     .intro { display: grid; gap: .45rem; }
     .card { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
     .card-pad { padding: clamp(16px, 3vw, 28px); }
-    .source-tabs {
-      display: flex; flex-wrap: wrap; gap: 6px; padding: 9px; background: var(--bg);
-      border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0;
-    }
-    .source-tabs button { border-color: transparent; background: transparent; }
-    .source-tabs button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
     .stack { display: grid; gap: 15px; }
     .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .source-inputs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 18px; align-items: start; }
+    #clip-options[open] { display: grid; gap: 8px; }
     .form-options {
       display: grid; grid-template-columns: minmax(165px, .7fr) minmax(0, 1.3fr);
       gap: 14px 20px; align-items: start;
@@ -110,7 +106,7 @@
     .file-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
     #drop-filename, .result-title { overflow-wrap: anywhere; font-weight: 650; }
     #file-problem, #speaker-error { color: var(--danger); }
-    #file-problem:empty, #speaker-error:empty, #viewer-diarize-status:empty { display: none; }
+    #file-problem:empty, #speaker-error:empty, #viewer-diarize-status:empty, #viewer-draft-status:empty { display: none; }
     .status-bar, .error-msg, .upload-progress, #transc-progress, #result-card, #video-card { display: none; }
     .status-bar.visible { display: flex; align-items: center; gap: .65rem; font-weight: 600; }
     .error-msg.visible, .upload-progress.visible, #transc-progress.visible,
@@ -165,11 +161,14 @@
       padding: 12px clamp(12px, 3vw, 21px); border-bottom: 1px solid var(--border);
     }
     .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-    #viewer-header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; gap: 10px; }
+    #viewer-header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; gap: 10px; position: sticky; top: 0; z-index: 1; background: var(--surface); }
     #viewer-header h2 { min-width: 0; overflow-wrap: anywhere; align-self: center; }
     #viewer-close { grid-column: 3; grid-row: 1; }
     #viewer-player audio { width: 100%; display: block; }
     #viewer-diarize-status { padding: .6rem clamp(12px, 3vw, 21px); color: var(--muted); }
+    #viewer-voice-references, #viewer-voice-review-status { margin-block: .5rem; }
+    #viewer-voice-review-status:empty { display: none; }
+    #viewer-reference-list .row { margin-top: .35rem; }
     #viewer-body { flex: 1 1 360px; min-height: 160px; overflow: auto; padding: 12px clamp(12px, 3vw, 21px); }
     .vseg {
       padding: 10px 12px; display: grid; grid-template-columns: minmax(108px, 23%) minmax(0, 1fr);
@@ -183,19 +182,21 @@
     .vseg-text, #viewer-fallback { overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; padding: 5px 3px; }
     .vseg-text:focus, #viewer-fallback:focus { background: var(--surface-hover); border-radius: 4px; }
     #viewer-no-ts { color: var(--muted); margin-bottom: .5rem; }
-    #speaker-modal-overlay, #help-dialog { width: 600px; max-height: calc(100dvh - 24px); }
+    #speaker-modal-overlay, #help-dialog, #voice-profiles-dialog { width: 600px; max-height: calc(100dvh - 24px); }
     #speaker-modal-overlay[open] { display: flex; flex-direction: column; }
     #speaker-rows { overflow: auto; padding: 14px; display: grid; gap: 10px; }
     .speaker-row { display: grid; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
     .speaker-row-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
     .speaker-label { font-weight: 650; }
+    #speaker-profile-status { padding-inline: 14px; }
+    #speaker-profile-status:empty, #voice-profiles-status:empty { display: none; }
     .speaker-excerpt { color: var(--muted); overflow-wrap: anywhere; }
     .speaker-merge-row { display: grid; gap: 4px; }
     .modal-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); border-bottom: 0; }
     #speaker-error { padding-inline: 14px; }
     @media (max-width: 600px) {
       .wrap { width: calc(100% - 24px); }
-      .form-options { grid-template-columns: 1fr; }
+      .form-options, .source-inputs { grid-template-columns: 1fr; }
       .vseg { grid-template-columns: 1fr; padding-inline: 8px; }
       #viewer-overlay { max-width: 100vw; max-height: 100dvh; height: 100dvh; margin: 0; border-radius: 0; }
       #viewer-header { grid-template-columns: minmax(0, 1fr) auto; }
@@ -220,26 +221,19 @@
     </section>
 
     <section class="card" aria-label="Source et réglages">
-      <nav class="source-tabs" aria-label="Que voulez-vous faire ?">
-        <button type="button" id="tab-url" data-source="url" aria-pressed="true" aria-controls="panel-url">Transcrire un lien</button>
-        <button type="button" id="tab-file" data-source="file" aria-pressed="false" aria-controls="panel-file">Transcrire un fichier</button>
-        <button type="button" id="tab-video" data-source="video" aria-pressed="false" aria-controls="panel-video">Télécharger une vidéo</button>
-      </nav>
-
       <form id="work-form" class="card-pad stack" novalidate>
-        <div id="panel-url" class="field">
-          <label for="url-input">Lien de la vidéo</label>
-          <input type="url" id="url-input" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off" spellcheck="false" />
-        </div>
-
-        <div id="panel-file" class="stack" hidden>
+        <div class="source-inputs">
+          <div class="field">
+            <label for="url-input">Lien de la vidéo</label>
+            <input type="url" id="url-input" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off" spellcheck="false" />
+          </div>
           <div id="drop-zone">
             <label class="button file-picker" for="file-input">
               Choisir un fichier
               <input type="file" id="file-input" accept="video/*,audio/*,.mp4,.mkv,.avi,.mov,.webm,.mp3,.wav,.flac,.ogg,.m4a,.aac" aria-describedby="file-limit" />
             </label>
             <div id="drop-idle">
-              <strong>Ou déposez votre fichier ici</strong>
+              <strong>Ou déposez-le ici</strong>
               <div class="subtle" id="file-limit">Audio ou vidéo, jusqu’à 512 Mio.</div>
             </div>
             <div id="drop-selected" hidden>
@@ -251,21 +245,14 @@
           <p id="file-problem" role="alert"></p>
         </div>
 
-        <div id="panel-video" class="stack" hidden>
-          <div class="field">
-            <label for="video-url-input">Lien de la vidéo à télécharger</label>
-            <input type="url" id="video-url-input" placeholder="https://…" autocomplete="off" spellcheck="false" />
-          </div>
+        <details id="clip-options">
+          <summary>Choisir un extrait</summary>
           <div class="row">
-            <label for="video-quality">Qualité</label>
-            <select id="video-quality">
-              <option value="best">Meilleure disponible</option>
-              <option value="1080">1080p maximum</option>
-              <option value="720">720p maximum</option>
-              <option value="480">480p maximum</option>
-            </select>
+            <div class="field"><label for="clip-start">Début</label><input id="clip-start" placeholder="0:00" autocomplete="off" /></div>
+            <div class="field"><label for="clip-end">Fin (facultative)</label><input id="clip-end" placeholder="12:30" autocomplete="off" /></div>
           </div>
-        </div>
+          <p class="subtle">Saisissez des secondes ou un repère comme 12:30 ou 1:12:30.</p>
+        </details>
 
         <div id="transcribe-options" class="form-options">
           <div class="field">
@@ -276,9 +263,9 @@
               <option value="de">Allemand</option><option value="es">Espagnol</option>
               <option value="it">Italien</option><option value="pt">Portugais</option>
               <option value="nl">Néerlandais</option><option value="pl">Polonais</option>
-              <option value="ru">Russe</option><option value="zh">Chinois</option>
+              <option value="el">Grec</option><option value="zh">Chinois</option>
               <option value="ja">Japonais</option><option value="ko">Coréen</option>
-              <option value="ar">Arabe</option>
+              <option value="vi">Vietnamien</option><option value="ar">Arabe</option>
             </select>
           </div>
           <div>
@@ -299,17 +286,26 @@
           <details class="advanced wide">
             <summary>Réglages avancés</summary>
             <div class="stack">
-              <label class="check"><input type="checkbox" id="toggle-preprocess" checked /> <span>Réduire le bruit de fond</span></label>
-              <label class="check">
-                <input type="checkbox" id="toggle-timestamps" checked />
-                <span>Activer les repères de temps et les sous-titres <span class="subtle" id="routing-hint"></span></span>
-              </label>
+              <label class="check"><input type="checkbox" id="toggle-preprocess" /> <span>Réduire le bruit de fond <span class="subtle">(seulement si le bruit couvre les voix : peut supprimer la ponctuation et des mots)</span></span></label>
               <label class="check" id="row-name-speakers" hidden>
                 <input type="checkbox" id="toggle-name-speakers" /> <span>Proposer de nommer les voix après la transcription</span>
               </label>
+              <label class="check" id="row-recognize-speakers" hidden>
+                <input type="checkbox" id="toggle-recognize-speakers" /> <span>Reconnaître les voix enregistrées dans ce navigateur</span>
+              </label>
               <div class="row">
+                <button type="button" id="btn-voice-profiles" onclick="openVoiceProfiles()">Mes empreintes vocales</button>
                 <button type="button" id="btn-test-diarize" onclick="testDiarize()">Vérifier la détection des voix</button>
                 <span id="diarize-test-result" class="subtle" role="status"></span>
+              </div>
+              <div class="row" id="video-quality-tools" hidden>
+                <label for="video-quality">Qualité de la vidéo téléchargée</label>
+                <select id="video-quality">
+                  <option value="best">Meilleure disponible</option>
+                  <option value="1080">1080p maximum</option>
+                  <option value="720">720p maximum</option>
+                  <option value="480">480p maximum</option>
+                </select>
               </div>
               <div class="row" id="btn-test-group" hidden>
                 <span class="subtle">Transcrire seulement le début</span>
@@ -321,10 +317,13 @@
           </details>
         </div>
 
+        <div class="row" id="clip-selection" hidden>
+          <strong id="clip-summary" role="status"></strong>
+          <button type="button" id="btn-clip-reset">Revenir au média entier</button>
+        </div>
         <div class="row form-submit">
-          <button type="submit" class="primary" id="btn-submit">Lancer la transcription</button>
-          <button type="submit" class="primary" id="btn-submit-file" hidden>Lancer la transcription</button>
-          <button type="submit" class="primary" id="btn-submit-video" hidden>Préparer le téléchargement</button>
+          <button type="submit" class="primary" id="btn-submit">Transcrire</button>
+          <button type="button" id="btn-submit-video" hidden>Télécharger la vidéo</button>
         </div>
         <div class="status-bar" id="status-bar" role="status">
           <div class="spinner" id="spinner" aria-hidden="true"></div>
@@ -344,6 +343,15 @@
         </div>
         <p class="error-msg" id="error-msg" role="alert"></p>
       </form>
+    </section>
+
+    <section class="card card-pad" id="recovery-tools" aria-label="Reprendre un travail" hidden>
+      <div class="row">
+        <button type="button" id="btn-resume-job" hidden>Reprendre le dernier traitement</button>
+        <button type="button" id="btn-open-draft" hidden>Ouvrir le brouillon</button>
+        <button type="button" id="btn-delete-draft" hidden>Supprimer le brouillon</button>
+      </div>
+      <p class="subtle" id="recovery-status" role="status" hidden></p>
     </section>
 
     <section class="card card-pad" id="result-card" aria-labelledby="result-heading">
@@ -366,11 +374,13 @@
             <select id="result-export-format" aria-label="Format d’export">
               <option value="txt">Texte (.txt)</option><option value="srt">Sous-titres (.srt)</option>
               <option value="vtt">Sous-titres (.vtt)</option><option value="json">Données (.json)</option>
+              <option value="html">Page d’écoute avec l’audio (.html)</option>
             </select>
             <button type="button" id="btn-download">Exporter</button>
           </div>
           <div class="row">
             <button type="button" id="btn-copy">Copier le texte</button>
+            <button type="button" id="btn-save-draft">Enregistrer le brouillon</button>
             <a class="button" id="btn-download-audio" download>Enregistrer l’audio</a>
           </div>
         </div>
@@ -387,7 +397,7 @@
         </div>
         <div class="row">
           <a class="button primary" id="btn-video-save" download>Enregistrer la vidéo</a>
-          <button type="button" id="btn-video-transcribe">Transcrire cette vidéo</button>
+          <button type="button" id="btn-video-transcribe">Réutiliser ce lien</button>
         </div>
       </div>
     </section>
@@ -405,12 +415,21 @@
         <select id="viewer-export-format" aria-label="Format d’export du lecteur">
           <option value="txt">Texte (.txt)</option><option value="srt">Sous-titres (.srt)</option>
           <option value="vtt">Sous-titres (.vtt)</option><option value="json">Données (.json)</option>
+              <option value="html">Page d’écoute avec l’audio (.html)</option>
         </select>
         <button type="button" class="primary" onclick="exportViewerTranscript()">Exporter</button>
+        <button type="button" id="viewer-save-draft">Enregistrer le brouillon</button>
       </div>
       <button type="button" id="viewer-close" onclick="closeViewer()">Fermer</button>
     </div>
     <div id="viewer-player"><audio id="viewer-audio" controls preload="metadata" aria-label="Écouter l’enregistrement"></audio></div>
+    <div class="viewer-tools row" id="viewer-review-tools" hidden>
+      <button type="button" id="viewer-next-review">Passage suivant à vérifier</button>
+      <button type="button" id="viewer-mark-reviewed" hidden>Marquer comme vérifié</button>
+      <button type="button" id="viewer-name-review" hidden>Nommer cette voix</button>
+      <span id="viewer-review-status" class="subtle" role="status"></span>
+    </div>
+    <p id="viewer-draft-status" class="viewer-tools subtle" role="status"></p>
     <div class="viewer-tools" id="viewer-speaker-tools" hidden>
       <div class="row">
         <label for="viewer-speaker-filter">Afficher</label>
@@ -420,6 +439,13 @@
         <button type="button" id="viewer-undo-speaker" onclick="undoSpeakerChange()" hidden>Annuler la dernière correction des voix</button>
       </div>
     </div>
+    <details class="viewer-tools" id="viewer-overlap-tools" hidden>
+      <summary id="viewer-overlap-label">Paroles simultanées</summary>
+      <div class="row">
+        <select id="viewer-overlap-select" aria-label="Passage avec paroles simultanées"></select>
+        <button type="button" id="viewer-overlap-play" onclick="playOverlap()">Écouter ce passage</button>
+      </div>
+    </details>
     <details class="viewer-tools" id="viewer-diarize-tools" hidden>
       <summary id="viewer-diarize-label">Recalculer les voix</summary>
       <div class="row">
@@ -435,6 +461,22 @@
       <p class="subtle">Le texte corrigé et les repères de temps sont conservés.</p>
     </details>
     <p id="viewer-diarize-status" role="status"></p>
+    <details class="viewer-tools" id="viewer-voice-review" hidden>
+      <summary>Vérifier les voix</summary>
+      <p id="viewer-voice-review-help" class="subtle"></p>
+      <details id="viewer-voice-references">
+        <summary>Confirmer des extraits de référence (facultatif)</summary>
+        <div id="viewer-reference-list"></div>
+      </details>
+      <button type="button" id="viewer-check-voices" onclick="checkVoices()">Comparer les voix</button>
+      <p id="viewer-voice-review-status" role="status"></p>
+      <div class="row" id="viewer-voice-suggestion" hidden>
+        <button type="button" id="viewer-play-candidate" onclick="playVoiceSuggestion('passage')">Écouter le passage</button>
+        <button type="button" onclick="playVoiceSuggestion('reference')">Écouter la référence</button>
+        <button type="button" class="primary" onclick="decideVoiceSuggestion(true)">Appliquer</button>
+        <button type="button" onclick="decideVoiceSuggestion(false)">Écarter</button>
+      </div>
+    </details>
     <div id="viewer-body" aria-label="Passages de la transcription"></div>
   </dialog>
 
@@ -447,9 +489,21 @@
     </div>
     <div id="speaker-rows"></div>
     <p id="speaker-error" role="alert"></p>
+    <p id="speaker-profile-status" class="subtle" role="status"></p>
     <div class="modal-footer">
+      <button type="button" id="btn-recognize-in-viewer">Proposer les noms enregistrés</button>
       <button type="button" onclick="closeModal()">Annuler</button>
       <button type="button" class="primary" onclick="saveNames()">Appliquer</button>
+    </div>
+  </dialog>
+
+  <dialog id="voice-profiles-dialog" aria-labelledby="voice-profiles-title">
+    <div class="card-pad stack">
+      <h2 id="voice-profiles-title">Mes empreintes vocales</h2>
+      <p class="subtle">Ces empreintes restent dans ce navigateur. Pour en ajouter une, nommez une voix dans le lecteur, puis choisissez « Enregistrer l’empreinte ».</p>
+      <div class="stack" id="voice-profiles-list"></div>
+      <p class="subtle" id="voice-profiles-status" role="status"></p>
+      <form method="dialog"><button type="submit">Fermer</button></form>
     </div>
   </dialog>
 
@@ -459,7 +513,7 @@
       <div><h3>Transcrire</h3><p>Collez le lien d’une vidéo ou choisissez un fichier, puis lancez la transcription.</p></div>
       <div><h3>Reconnaître les voix</h3><p>Pour un entretien à deux, cochez « Distinguer les personnes qui parlent » et indiquez un nombre exact de 2. Vous pourrez ajuster les voix dans le lecteur.</p></div>
       <div><h3>Relire et exporter</h3><p>Dans le lecteur, cliquez sur un repère de temps pour écouter et sur le texte pour le corriger. Choisissez TXT pour un texte ou SRT pour des sous-titres.</p></div>
-      <div><h3>Conserver le résultat</h3><p>Exportez vos corrections avant de recharger la page. Les fichiers préparés par le serveur expirent après 24 heures.</p></div>
+      <div><h3>Conserver le résultat</h3><p>Enregistrez un brouillon pour reprendre vos corrections dans ce navigateur. L’audio préparé par le serveur expire après 24 heures.</p></div>
       <div>
         <h3>Module YouTube</h3>
         <p>Version de yt-dlp <strong id="ytdlp-version" role="status">Vérification…</strong></p>
@@ -471,10 +525,8 @@
 
   <script>
     const btnSubmit     = document.getElementById('btn-submit');
-    const btnSubmitFile = document.getElementById('btn-submit-file');
     const urlInput      = document.getElementById('url-input');
     const langSelect    = document.getElementById('lang-select');
-    const routingHint   = document.getElementById('routing-hint');
     const statusBar     = document.getElementById('status-bar');
     const statusText    = document.getElementById('status-text');
     const spinner       = document.getElementById('spinner');
@@ -501,15 +553,15 @@
     const progressFill  = document.getElementById('progress-fill');
     const progressLabel = document.getElementById('progress-label');
     const btnSubmitVideo = document.getElementById('btn-submit-video');
-    const videoUrlInput  = document.getElementById('video-url-input');
     const videoCard      = document.getElementById('video-card');
-    const sourceButtons  = document.querySelectorAll('[data-source]');
     const consoleBar     = document.getElementById('console-bar');
     const resultFeedback = document.getElementById('result-feedback');
     const resultExport   = document.getElementById('result-export-format');
     const fileProblem    = document.getElementById('file-problem');
+    const clipOptions    = document.getElementById('clip-options');
+    const clipStart      = document.getElementById('clip-start');
+    const clipEnd        = document.getElementById('clip-end');
 
-    let sourceMode = 'url';
     let selectedFile = null;
     let pollTimer = null;
     let lastJobId = null;
@@ -517,31 +569,6 @@
     let _tpDuration = null;
     let transcriptDirty = false;
 
-    // ---- Tabs ----
-    function switchTab(tab) {
-      sourceMode = tab;
-      ['url', 'file', 'video'].forEach(t => {
-        document.getElementById('tab-' + t).setAttribute('aria-pressed', String(tab === t));
-        document.getElementById('panel-' + t).hidden = tab !== t;
-      });
-      const video = tab === 'video';
-      document.getElementById('transcribe-options').hidden = video;
-      btnSubmit.hidden = tab !== 'url';
-      btnSubmitFile.hidden = tab !== 'file';
-      btnSubmitVideo.hidden = !video;
-      btnTestGroup.hidden = tab !== 'file' || !selectedFile;
-      resultCard.hidden = video;
-      videoCard.hidden = !video;
-      statusBar.classList.remove('visible');
-      errorMsg.classList.remove('visible');
-      document.getElementById('transc-progress').classList.remove('visible');
-      document.getElementById('work-title').textContent = video
-        ? 'Télécharger une vidéo' : 'Transcrire un audio ou une vidéo';
-      document.getElementById('work-hint').textContent = video
-        ? 'Collez le lien et choisissez la qualité. Vous pourrez ensuite enregistrer la vidéo.'
-        : 'Collez un lien YouTube ou importez un enregistrement. Vous pourrez relire le texte et l’exporter.';
-    }
-    sourceButtons.forEach(button => button.addEventListener('click', () => switchTab(button.dataset.source)));
     document.getElementById('help-button').addEventListener('click', async () => {
       const versionLabel = document.getElementById('ytdlp-version');
       versionLabel.textContent = 'Vérification…';
@@ -554,23 +581,22 @@
       }
     });
 
-    // ---- Routing hint ----
-    const timestampsToggle = document.getElementById('toggle-timestamps');
-    const diarizeToggle = document.getElementById('toggle-diarize');
-    function updateRoutingHint() {
-      routingHint.textContent = !timestampsToggle.checked && !diarizeToggle.checked
-        && ['en', 'auto'].includes(langSelect.value) ? 'L’anglais peut être transcrit sans repères de temps.' : '';
-    }
-    langSelect.addEventListener('change', updateRoutingHint);
-    timestampsToggle.addEventListener('change', updateRoutingHint);
-    diarizeToggle.addEventListener('change', updateRoutingHint);
-    updateRoutingHint();
-
     // ---- Drag & drop ----
     dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
     dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
     dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); const f = e.dataTransfer.files[0]; if (f) setFile(f); });
     fileInput.addEventListener('change', () => { if (fileInput.files[0]) setFile(fileInput.files[0]); });
+    urlInput.addEventListener('input', () => {
+      if (urlInput.value.trim()) clearFile();
+      resetClip();
+      updateSourceActions();
+    });
+
+    function updateSourceActions() {
+      const hasLink = !!urlInput.value.trim();
+      btnSubmitVideo.hidden = !hasLink;
+      document.getElementById('video-quality-tools').hidden = !hasLink;
+    }
 
     function setFile(f) {
       if (f.size === 0 || f.size >= 512 * 1024 ** 2) {
@@ -579,6 +605,9 @@
           : 'Ce fichier est vide. Choisissez un autre fichier.';
         return;
       }
+      urlInput.value = '';
+      resetClip();
+      updateSourceActions();
       selectedFile = f;
       fileProblem.textContent = '';
       dropFilename.textContent = f.name;
@@ -587,7 +616,7 @@
       dropSelected.hidden = false;
       document.getElementById('btn-drop-clear').hidden = false;
       dropZone.classList.add('has-file');
-      btnTestGroup.hidden = sourceMode !== 'file';
+      btnTestGroup.hidden = false;
     }
     function clearFile() {
       selectedFile = null; fileInput.value = '';
@@ -598,7 +627,7 @@
       btnTestGroup.hidden = true;
       fileProblem.textContent = '';
     }
-    document.getElementById('btn-drop-clear').addEventListener('click', () => { clearFile(); fileInput.focus(); });
+    document.getElementById('btn-drop-clear').addEventListener('click', () => { clearFile(); resetClip(); fileInput.focus(); });
     function formatSize(b) { return b < 1048576 ? (b/1024).toFixed(1)+' Ko' : (b/1048576).toFixed(1)+' Mo'; }
 
     // ---- Console logs ----
@@ -671,7 +700,7 @@
     // ---- Status bar ----
     const LABELS = {
       queued: 'Traitement en attente', downloading: 'Récupération de l’audio',
-      uploading: 'Envoi du fichier', detecting: 'Détection de la langue',
+      uploading: 'Envoi du fichier',
       preparing: 'Préparation de l’audio', waiting_gpu: 'En attente de la machine',
       transcribing: 'Transcription en cours', diarizing: 'Détection des voix',
       done: 'Transcription terminée', error: 'Le traitement n’a pas abouti',
@@ -710,14 +739,16 @@
     }
 
     function setSubmitsDisabled(disabled) {
-      btnSubmit.disabled = disabled; btnSubmitFile.disabled = disabled; btnSubmitVideo.disabled = disabled;
+      btnSubmit.disabled = disabled; btnSubmitVideo.disabled = disabled;
       document.getElementById('btn-open-viewer').disabled = disabled;
-      sourceButtons.forEach(button => button.disabled = disabled);
+      document.getElementById('btn-resume-job').disabled = disabled;
+      document.getElementById('btn-open-draft').disabled = disabled;
       btnTests.forEach(b => b.disabled = disabled);
     }
 
-    function startPolling(jobId, sourceUrl) {
+    function startPolling(jobId, { sourceUrl, promptNames, recognizeNames } = {}) {
       lastJobId = jobId;
+      rememberJob(jobId, recognizeNames);
       let failures = 0;
       async function poll() {
         try {
@@ -743,6 +774,7 @@
             document.getElementById('transc-progress').classList.remove('visible');
           }
           if (job.status === 'error') {
+            forgetJob(jobId);
             showError(job.error || 'Erreur inconnue.');
             return;
           }
@@ -751,13 +783,15 @@
             if (_tpDuration) _tpUpdate(_tpDuration);
             setConsoleDot('done');
             if (isVideo) showVideoResult(result, jobId, sourceUrl);
-            else showResult(result, jobId);
+            else await showResult(result, jobId, { promptNames, recognizeNames });
             setSubmitsDisabled(false);
             return;
           }
           failures = 0;
         } catch (error) {
           if (error.status === 404 || ++failures >= 3) {
+            if (error.status === 404) forgetJob(jobId);
+            else { lastJobId = null; refreshRecoveryControls(); }
             showError(error.status === 404 ? error.message : 'Le suivi a été interrompu. Vérifiez que LEX-IA est ouvert sur l’ordinateur qui effectue le traitement.');
             return;
           }
@@ -791,20 +825,20 @@
         // Le champ reste à corriger avant l'envoi.
       }
       showError(value ? 'Le lien est invalide. Copiez l’adresse complète de la vidéo.'
-        : 'Collez le lien de la vidéo pour continuer.');
+        : 'Collez un lien ou choisissez un fichier pour continuer.');
       input.focus();
       return null;
     }
 
     function canReplaceTranscript() {
       return !transcriptDirty || window.confirm(
-        'Cette transcription contient des corrections non exportées. Voulez-vous lancer une nouvelle transcription ?'
+        'Cette transcription contient des corrections non enregistrées. Voulez-vous la remplacer ?'
       );
     }
 
     async function startVideoDownload() {
       if (btnSubmitVideo.disabled) return;
-      const url = readLink(videoUrlInput);
+      const url = readLink(urlInput);
       if (!url) return;
       initJob();
       setSubmitsDisabled(true);
@@ -814,7 +848,7 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url, quality: document.getElementById('video-quality').value }),
         });
-        startPolling(data.job_id, url);
+        startPolling(data.job_id, { sourceUrl: url });
       } catch (error) {
         showError(error.message);
       }
@@ -825,9 +859,15 @@
       document.getElementById('video-ext').textContent   = (job.video_ext || 'mp4').toUpperCase();
       document.getElementById('video-size').textContent  = job.file_size_mb != null ? job.file_size_mb + ' Mo' : '';
       document.getElementById('btn-video-save').href = '/download-video-file/' + jobId;
-      document.getElementById('btn-video-transcribe').onclick = () => {
-        urlInput.value = url;
-        switchTab('url');
+      const reuse = document.getElementById('btn-video-transcribe');
+      reuse.hidden = !url;
+      reuse.onclick = () => {
+        if (urlInput.value !== url) {
+          urlInput.value = url;
+          clearFile();
+          resetClip();
+          updateSourceActions();
+        }
         urlInput.focus();
       };
       videoCard.classList.add('visible');
@@ -839,20 +879,80 @@
     const countInput = document.getElementById('speaker-count');
     countMode.addEventListener('change', () => { countInput.hidden = !countMode.value; });
 
+    // Indiquer la langue fiabilise les passages courts : le dernier choix est repris.
+    const languageKey = 'lexia-language-v1';
+    const savedLanguage = localStorage.getItem(languageKey);
+    if ([...langSelect.options].some(option => option.value === savedLanguage)) langSelect.value = savedLanguage;
+    langSelect.addEventListener('change', () => localStorage.setItem(languageKey, langSelect.value));
+
     function transcriptionOptions(testMode = 0) {
       const diarize = document.getElementById('toggle-diarize').checked;
       const options = {
         language: langSelect.value,
         preprocess: document.getElementById('toggle-preprocess').checked,
         diarize,
-        timestamps: timestampsToggle.checked,
         test_mode: testMode,
       };
       if (diarize && countMode.value) {
         if (!countInput.reportValidity()) return null;
         options[countMode.value] = countInput.valueAsNumber;
       }
+      if (!testMode && !readClipOptions(options)) return null;
       return options;
+    }
+
+    function clipSeconds(value) {
+      const parts = value.trim().split(':');
+      const valid = parts.length === 1 ? /^\d{1,6}$/.test(parts[0]) : parts.length <= 3
+        && /^\d{1,2}$/.test(parts[0]) && parts.slice(1).every(part => /^[0-5]\d$/.test(part));
+      const seconds = parts.reduce((total, part) => total * 60 + Number(part), 0);
+      return valid && seconds <= 359999 ? seconds : NaN;
+    }
+
+    function clipRange() {
+      const start = clipStart.value.trim() ? clipSeconds(clipStart.value) : 0;
+      const end = clipEnd.value.trim() ? clipSeconds(clipEnd.value) : null;
+      return { start, end, valid: !Number.isNaN(start) && (end === null || (end > start && end - start <= 14400)) };
+    }
+
+    function readClipOptions(options) {
+      const { start, end, valid } = clipRange();
+      if (!valid) {
+        showError('Vérifiez les repères de l’extrait. La fin doit suivre le début et l’extrait peut durer jusqu’à 4 heures.');
+        clipOptions.open = true;
+        (Number.isNaN(start) ? clipStart : clipEnd).focus();
+        return false;
+      }
+      if (start) options.clip_start = start;
+      if (end !== null) options.clip_end = end;
+      return true;
+    }
+
+    function updateClipSelection() {
+      const { start, end, valid } = clipRange();
+      const clipped = !valid || !!start || end !== null;
+      document.getElementById('clip-selection').hidden = !clipped;
+      const label = !valid ? 'Repères à vérifier' : end === null ? `Extrait à partir de ${fmtTime(start)}`
+        : `Extrait de ${fmtTime(start)} à ${fmtTime(end)}`;
+      document.getElementById('clip-summary').textContent = clipped ? label : '';
+      btnSubmit.textContent = clipped ? 'Transcrire l’extrait' : 'Transcrire';
+      btnSubmitVideo.textContent = clipped ? 'Télécharger la vidéo entière' : 'Télécharger la vidéo';
+    }
+
+    function resetClip() {
+      clipStart.value = '';
+      clipEnd.value = '';
+      clipOptions.open = false;
+      updateClipSelection();
+    }
+    [clipStart, clipEnd].forEach(input => input.addEventListener('input', updateClipSelection));
+    document.getElementById('btn-clip-reset').addEventListener('click', () => { resetClip(); btnSubmit.focus(); });
+
+    function voiceOptions(diarize) {
+      return {
+        promptNames: diarize && document.getElementById('toggle-name-speakers').checked,
+        recognizeNames: diarize && document.getElementById('toggle-recognize-speakers').checked,
+      };
     }
 
     async function startFromUrl() {
@@ -861,6 +961,7 @@
       if (!url) return;
       const options = transcriptionOptions();
       if (!options || !canReplaceTranscript()) return;
+      const naming = voiceOptions(options.diarize);
       initJob();
       setSubmitsDisabled(true);
       setStatus('queued');
@@ -869,14 +970,14 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url, ...options }),
         });
-        startPolling(data.job_id);
+        startPolling(data.job_id, naming);
       } catch (error) {
         showError(error.message);
       }
     }
 
     function startFromFile(testMode = 0) {
-      if (btnSubmitFile.disabled) return;
+      if (btnSubmit.disabled) return;
       if (!selectedFile) {
         fileProblem.textContent = 'Choisissez un fichier audio ou vidéo pour continuer.';
         fileInput.focus();
@@ -884,6 +985,7 @@
       }
       const options = transcriptionOptions(testMode);
       if (!options || !canReplaceTranscript()) return;
+      const naming = voiceOptions(options.diarize);
       initJob();
       setSubmitsDisabled(true);
       setStatus('uploading');
@@ -915,7 +1017,7 @@
           return;
         }
         setStatus('queued');
-        startPolling(data.job_id);
+        startPolling(data.job_id, naming);
       });
       for (const event of ['error', 'timeout', 'abort']) {
         xhr.addEventListener(event, () => {
@@ -927,25 +1029,44 @@
     }
 
     // ---- Result ----
-    function showResult(job, jobId) {
+    async function showResult(job, jobId, { promptNames, recognizeNames, draft } = {}) {
+      let names = new Map(draft?.names);
+      let ambiguous = new Set(draft?.reviewVoiceIds);
+      let recognition = '';
+      if (job.diarized && recognizeNames) {
+        try {
+          ({ names, ambiguous } = await recognizedVoices(job, jobId));
+          recognition = recognitionMessage(names.size);
+        } catch (error) {
+          recognition = error.message;
+        }
+      }
       resultTitle.textContent = job.title || '';
-      const names = new Intl.DisplayNames(['fr'], { type: 'language' });
-      resultLang.textContent = job.language ? names.of(job.language) : '';
+      const languages = new Intl.DisplayNames(['fr'], { type: 'language' });
+      resultLang.textContent = job.language ? languages.of(job.language) : '';
       document.getElementById('result-duration').textContent = job.duration_secs ? fmtDuration(job.duration_secs) : '';
       const tmEl = document.getElementById('result-test-mode');
-      tmEl.textContent = job.test_mode ? 'Extrait de ' + fmtDuration(job.test_mode) : '';
+      const range = job.source_range;
+      tmEl.textContent = range ? `Extrait de ${fmtTime(range.start)} à ${fmtTime(range.end)} · repères depuis le début de l’extrait`
+        : job.test_mode ? 'Extrait de ' + fmtDuration(job.test_mode) : '';
       btnDownloadAudio.hidden = !job.audio_available;
       btnDownloadAudio.href = '/download-audio/' + jobId;
       const btnViewer = document.getElementById('btn-open-viewer');
       btnViewer.onclick = () => openViewer(job, jobId);
 
       currentJob = job;
-      currentVoiceJobId = jobId;
-      speakerNames = new Map();
-      speakerMerges = new Map();
+      currentJobId = jobId;
+      currentVoiceJobId = draft ? draft.voiceJobId : jobId;
+      speakerNames = names;
+      speakerMerges = new Map(draft?.merges);
       speakerUndo = null;
+      reviewVoiceIds = ambiguous;
+      reviewedPassages = new Set(draft?.reviewedPassages);
+      currentReview = null;
+      resetVoiceReview();
       transcriptDirty = false;
-      resultFeedback.textContent = '';
+      resultFeedback.textContent = recognition;
+      document.getElementById('viewer-draft-status').textContent = '';
       viewerNotice.textContent = '';
       syncSpeakerResult();
 
@@ -953,8 +1074,7 @@
       document.getElementById('result-heading').focus();
       resultCard.scrollIntoView({ block: 'start' });
 
-      if (job.diarized && document.getElementById('toggle-name-speakers').checked
-          && job.speakers && job.speakers.length) {
+      if (job.diarized && promptNames && job.speakers?.length) {
         showSpeakerModal(job, currentVoiceJobId);
       }
     }
@@ -962,10 +1082,10 @@
     // ---- Events ----
     document.getElementById('work-form').addEventListener('submit', event => {
       event.preventDefault();
-      if (sourceMode === 'file') startFromFile(0);
-      else if (sourceMode === 'video') startVideoDownload();
+      if (selectedFile) startFromFile();
       else startFromUrl();
     });
+    btnSubmitVideo.addEventListener('click', startVideoDownload);
     btnTests.forEach(b => b.addEventListener('click', () => startFromFile(parseInt(b.dataset.secs, 10))));
     window.addEventListener('beforeunload', event => {
       if (transcriptDirty) {
@@ -977,18 +1097,195 @@
     // ---- Diarize toggle: show/hide naming option ----
     document.getElementById('toggle-diarize').addEventListener('change', function() {
       document.getElementById('row-name-speakers').hidden = !this.checked;
+      document.getElementById('row-recognize-speakers').hidden = !this.checked;
       document.getElementById('speaker-count-options').hidden = !this.checked;
-      if (!this.checked) document.getElementById('toggle-name-speakers').checked = false;
+      if (!this.checked) {
+        document.getElementById('toggle-name-speakers').checked = false;
+        document.getElementById('toggle-recognize-speakers').checked = false;
+      }
     });
 
     // ---- Speaker naming modal ----
     let currentJob = null;
+    let currentJobId = null;
     let currentVoiceJobId = null;
     const speakerModal = document.getElementById('speaker-modal-overlay');
     let _activeAudio = null;
     let speakerNames = new Map();
     let speakerMerges = new Map();
     let speakerUndo = null;
+    let reviewVoiceIds = new Set();
+    let reviewedPassages = new Set();
+    let currentReview = null;
+    let acousticReview = { confirmed: new Set(), suggestions: [], uncertain: [], running: false, message: '' };
+    const voiceProfilesKey = 'lexia-voice-profiles-v1';
+
+    function loadVoiceProfiles() {
+      try {
+        const profiles = JSON.parse(localStorage.getItem(voiceProfilesKey) || '[]');
+        if (Array.isArray(profiles) && profiles.every(profile => typeof profile?.name === 'string'
+          && typeof profile.model === 'string' && Array.isArray(profile.samples))) return profiles;
+      } catch {
+        // Le traitement de la transcription continue si le stockage est indisponible.
+      }
+      throw new Error('Les empreintes sont indisponibles dans ce navigateur.');
+    }
+
+    function saveVoiceProfiles(profiles) {
+      try {
+        localStorage.setItem(voiceProfilesKey, JSON.stringify(profiles));
+      } catch {
+        throw new Error('Le navigateur n’a pas pu enregistrer les empreintes.');
+      }
+    }
+
+    function voiceNameKey(name) {
+      return name.trim().normalize('NFC').toLocaleLowerCase('fr');
+    }
+
+    function voiceScore(left, right) {
+      if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length || !left.length) return -1;
+      const score = left.reduce((sum, value, i) => sum + value * right[i], 0);
+      return Number.isFinite(score) ? score : -1;
+    }
+
+    function strongestNames(scores, minimum, margin) {
+      const proposals = new Map();
+      for (const [id, candidates] of scores) {
+        const [first, second] = candidates.sort((a, b) => b.score - a.score);
+        if (!first || first.score < minimum || (second && first.score - second.score < margin)) continue;
+        const group = proposals.get(first.name) || [];
+        group.push({ id, score: first.score });
+        proposals.set(first.name, group);
+      }
+      const names = new Map();
+      for (const [name, group] of proposals) {
+        const [first, second] = group.sort((a, b) => b.score - a.score);
+        if (!second || first.score - second.score >= margin) names.set(first.id, name);
+      }
+      return names;
+    }
+
+    async function recognizedVoices(job, jobId) {
+      const profiles = loadVoiceProfiles();
+      if (!profiles.length) return { names: new Map(), ambiguous: new Set() };
+      const { model, voices } = await fetchJob('/voice-signatures/' + jobId, { cache: 'no-store' });
+      const compatible = profiles.filter(profile => profile.model === model);
+      const scores = job.speakers.map(({ id }) => [id, compatible.map(profile => ({
+        name: profile.name,
+        score: Math.max(-1, ...profile.samples.map(sample => voiceScore(sample, voices?.[id]))),
+      }))]);
+      // Un rapprochement incertain garde le libellé anonyme.
+      const names = strongestNames(scores, 0.80, 0.10);
+      const ambiguous = new Set(scores.filter(([id, candidates]) => !names.has(id)
+        && candidates.some(candidate => candidate.score >= 0.72)).map(([id]) => id));
+      return { names, ambiguous };
+    }
+
+    function recognitionMessage(count) {
+      if (count === 0) return 'Aucune correspondance certaine avec les empreintes enregistrées.';
+      return count === 1 ? '1 nom proposé à partir des empreintes enregistrées.'
+        : `${count} noms proposés à partir des empreintes enregistrées.`;
+    }
+
+    function openVoiceProfiles() {
+      document.getElementById('voice-profiles-status').textContent = '';
+      renderVoiceProfiles();
+      document.getElementById('voice-profiles-dialog').showModal();
+    }
+
+    function renderVoiceProfiles() {
+      const list = document.getElementById('voice-profiles-list');
+      const notice = document.getElementById('voice-profiles-status');
+      list.replaceChildren();
+      try {
+        const profiles = loadVoiceProfiles();
+        if (!profiles.length) list.textContent = 'Aucune empreinte enregistrée.';
+        profiles.forEach(({ name, samples }) => {
+          const row = document.createElement('div');
+          row.className = 'speaker-row';
+          const label = document.createElement('span');
+          label.textContent = `${samples.length} ${samples.length === 1 ? 'référence' : 'références'} enregistrée${samples.length === 1 ? '' : 's'}`;
+          const actions = document.createElement('div');
+          actions.className = 'row';
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.maxLength = 100;
+          input.value = name;
+          input.setAttribute('aria-label', `Nom de l’empreinte ${name}`);
+          const rename = document.createElement('button');
+          rename.type = 'button';
+          rename.textContent = 'Renommer';
+          rename.addEventListener('click', () => updateVoiceProfile(name, input.value.trim()));
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.textContent = 'Supprimer';
+          remove.setAttribute('aria-label', `Supprimer l’empreinte ${name}`);
+          remove.addEventListener('click', () => {
+            if (window.confirm(`Supprimer l’empreinte de ${name} ?`)) updateVoiceProfile(name, null);
+          });
+          actions.append(input, rename, remove);
+          row.append(label, actions);
+          list.appendChild(row);
+        });
+      } catch (error) {
+        notice.textContent = error.message;
+      }
+    }
+
+    function updateVoiceProfile(name, nextName) {
+      const notice = document.getElementById('voice-profiles-status');
+      try {
+        const profiles = loadVoiceProfiles();
+        if (nextName !== null && (!nextName || nextName.length > 100 || profiles.some(profile =>
+          profile.name !== name && voiceNameKey(profile.name) === voiceNameKey(nextName)))) {
+          throw new Error('Choisissez un nom renseigné et distinct des autres empreintes.');
+        }
+        saveVoiceProfiles(nextName === null ? profiles.filter(profile => profile.name !== name)
+          : profiles.map(profile => profile.name === name ? { ...profile, name: nextName } : profile));
+        notice.textContent = nextName === null ? 'Empreinte supprimée.' : 'Empreinte renommée.';
+        renderVoiceProfiles();
+      } catch (error) {
+        notice.textContent = error.message;
+      }
+    }
+
+    async function enrollVoice(jobId, speakerId, input, button) {
+      const notice = document.getElementById('speaker-profile-status');
+      const name = input.value.trim();
+      if (!name) {
+        notice.textContent = 'Donnez un nom à la voix avant d’enregistrer son empreinte.';
+        input.focus();
+        return;
+      }
+      button.disabled = true;
+      notice.textContent = 'Enregistrement de l’empreinte…';
+      try {
+        const { model, voices } = await fetchJob('/voice-signatures/' + jobId, { cache: 'no-store' });
+        const vector = voices?.[speakerId];
+        if (!vector) throw new Error('Cette voix a trop peu de parole seule pour créer une empreinte. Essayez un extrait plus long.');
+        const profiles = loadVoiceProfiles();
+        const index = profiles.findIndex(profile => voiceNameKey(profile.name) === voiceNameKey(name));
+        const current = profiles[index];
+        const samples = current?.model === model ? current.samples : [];
+        if (samples.length && !samples.some(sample => voiceScore(sample, vector) >= 0.80)
+            && !window.confirm(`Cet extrait ressemble peu aux références de ${current.name}. L’ajouter quand même ?`)) {
+          notice.textContent = 'Empreinte précédente conservée.';
+          return;
+        }
+        const nextSamples = samples.some(sample => voiceScore(sample, vector) >= 0.9999)
+          ? samples : [...samples.slice(-2), vector];
+        const profile = { name: current?.name || name, model, samples: nextSamples };
+        if (index === -1) profiles.push(profile);
+        else profiles[index] = profile;
+        saveVoiceProfiles(profiles);
+        notice.textContent = `Empreinte de ${profile.name} enregistrée dans ce navigateur.`;
+      } catch (error) {
+        notice.textContent = error.message;
+      } finally {
+        button.disabled = input.disabled;
+      }
+    }
 
     function resolvedSpeaker(id) {
       while (speakerMerges.has(id)) id = speakerMerges.get(id);
@@ -1007,13 +1304,44 @@
       return minutes + ':' + (centiseconds % 6000 / 100).toFixed(2).padStart(5, '0');
     }
 
+    function transcriptClock(seconds) {
+      const total = Math.floor(seconds);
+      const hours = Math.floor(total / 3600);
+      const clock = String(Math.floor(total % 3600 / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
+      return hours ? hours + ':' + clock : clock;
+    }
+
+    // Passages pendant lesquels deux voix parlent ensemble au moins une seconde.
+    function simultaneousSegments() {
+      const segments = currentJob.segments;
+      const simultaneous = new Set();
+      for (const { start, end } of currentJob.diarization_overlaps || []) {
+        if (end - start < 1) continue;
+        const started = segments.findLastIndex(segment => segment.start <= start);
+        simultaneous.add(Math.max(started, 0));
+      }
+      return simultaneous;
+    }
+
     function editedTranscript() {
       if (!currentJob.segments?.length) return currentJob.transcript || '';
-      return currentJob.segments.map(segment => {
+      if (!currentJob.diarized) return currentJob.segments.map(segment => segment.text).join('\n');
+      // Compte rendu facon greffier, comme le texte produit par le serveur (_diarized_transcript).
+      const segments = currentJob.segments;
+      const simultaneous = simultaneousSegments();
+      const paragraphs = [];
+      segments.forEach((segment, index) => {
         const speaker = speakerLabel(segment);
-        const times = transcriptTimestamp(segment.start) + ' -> ' + transcriptTimestamp(segment.end);
-        return currentJob.diarized && speaker ? '[' + speaker + ' | ' + times + '] ' + segment.text : segment.text;
-      }).join('\n');
+        if (paragraphs.at(-1)?.speaker !== speaker) paragraphs.push({ speaker, start: segment.start, parts: [] });
+        paragraphs.at(-1).parts.push({ text: segment.text, overlapped: simultaneous.has(index) });
+      });
+      return paragraphs.map(({ speaker, start, parts }) => {
+        const text = parts.map(({ text, overlapped }, position) => {
+          if (position === parts.length - 1 && !/[.?!…]$/.test(text)) text = text.replace(/[,;:\s]+$/, '') + '...';
+          return text + (overlapped ? ' (propos simultanés)' : '');
+        }).join(' ');
+        return String(speaker).toUpperCase() + ' (' + transcriptClock(start) + ') : ' + text;
+      }).join('\n\n');
     }
 
     function syncSpeakerResult() {
@@ -1035,6 +1363,8 @@
         names: speakerNames, merges: speakerMerges,
         diarized: currentJob.diarized, speakers: currentJob.speakers, warning: currentJob.diarization_warning,
         options: currentJob.speaker_options, turns: currentJob.diarization_turns,
+        rawTurns: currentJob.diarization_raw_turns, overlaps: currentJob.diarization_overlaps,
+        reviewVoiceIds, reviewedPassages,
         assignments: currentJob.segments.map(({ speaker, speaker_id }) => ({ speaker, speaker_id })),
       };
     }
@@ -1044,12 +1374,17 @@
       saveViewerEdits();
       const previous = speakerUndo;
       speakerUndo = null;
+      if (currentVoiceJobId !== previous.voiceJobId) resetVoiceReview();
       currentVoiceJobId = previous.voiceJobId;
       speakerNames = previous.names;
       speakerMerges = previous.merges;
+      reviewVoiceIds = previous.reviewVoiceIds;
+      reviewedPassages = previous.reviewedPassages;
+      currentReview = null;
       Object.assign(currentJob, {
         diarized: previous.diarized, speakers: previous.speakers, diarization_warning: previous.warning,
         speaker_options: previous.options, diarization_turns: previous.turns,
+        diarization_raw_turns: previous.rawTurns, diarization_overlaps: previous.overlaps,
       });
       currentJob.segments.forEach((segment, i) => Object.assign(segment, previous.assignments[i]));
       syncSpeakerResult();
@@ -1057,11 +1392,14 @@
       viewerNotice.textContent = 'Dernière correction des voix annulée.';
     }
 
-    function showSpeakerModal(job, jobId) {
+    function showSpeakerModal(job, jobId, focusSpeakerId) {
       document.getElementById('speaker-error').textContent = '';
+      const profileNotice = document.getElementById('speaker-profile-status');
+      profileNotice.textContent = '';
       const speakers = job.speakers || [];
       const container = document.getElementById('speaker-rows');
       container.innerHTML = '';
+      let focusInput = null;
 
       speakers.forEach(sp => {
         const row = document.createElement('div');
@@ -1085,16 +1423,24 @@
             </select>
           </div>
           <div class="speaker-excerpt"></div>
+          <div class="row">
+            <button type="button" class="btn-enroll-voice">Enregistrer l’empreinte</button>
+            <button type="button" class="btn-voice-samples">Télécharger ses échantillons de voix</button>
+          </div>
         `;
         container.appendChild(row);
 
         // Wire play button without inline onclick (avoids quote-escaping issues)
-        row.querySelector('.btn-play-clip').addEventListener('click', function() {
+        const play = row.querySelector('.btn-play-clip');
+        play.hidden = !jobId;
+        play.addEventListener('click', function() {
           playClip(jobId, sp.id, this);
         });
 
         const sel = row.querySelector('.speaker-merge-select');
         const inp = row.querySelector('.speaker-name-input');
+        if (sp.id === focusSpeakerId) focusInput = inp;
+        const enroll = row.querySelector('.btn-enroll-voice');
         inp.setAttribute('aria-label', 'Nom de ' + sp.label);
         sel.setAttribute('aria-label', 'Fusionner ' + sp.label + ' avec');
 
@@ -1105,15 +1451,83 @@
         inp.value = speakerNames.get(sp.id) || '';
         sel.value = speakerMerges.get(sp.id) || '';
         inp.disabled = !!sel.value;
+        enroll.disabled = inp.disabled;
+        enroll.hidden = !jobId;
+        enroll.setAttribute('aria-label', 'Enregistrer l’empreinte de ' + sp.label);
+        enroll.addEventListener('click', () => enrollVoice(jobId, sp.id, inp, enroll));
+        const samples = row.querySelector('.btn-voice-samples');
+        samples.hidden = !jobId || !job.voice_samples_available;
+        samples.disabled = inp.disabled;
+        samples.addEventListener('click', () => downloadVoiceSamples(jobId, sp, inp, samples, profileNotice));
 
         // Dim name input when a merge target is selected
         sel.addEventListener('change', () => {
           inp.disabled = !!sel.value;
+          enroll.disabled = inp.disabled;
+          samples.disabled = inp.disabled;
         });
       });
 
+      const recognize = document.getElementById('btn-recognize-in-viewer');
+      recognize.hidden = !jobId;
+      const suggest = async () => {
+        recognize.disabled = true;
+        try {
+          const { names, ambiguous } = await recognizedVoices(job, jobId);
+          if (!speakerModal.open || recognize.onclick !== suggest) return;
+          reviewVoiceIds = ambiguous;
+          let count = 0;
+          for (const row of container.querySelectorAll('.speaker-row')) {
+            const input = row.querySelector('.speaker-name-input');
+            const name = names.get(row.dataset.speakerId);
+            if (name && !input.disabled && !input.value.trim()) {
+              input.value = name;
+              count++;
+            }
+          }
+          profileNotice.textContent = count ? recognitionMessage(count) : 'Aucun nouveau nom proposé.';
+          if (viewerOverlay.open) refreshReview();
+        } catch (error) {
+          if (speakerModal.open && recognize.onclick === suggest) profileNotice.textContent = error.message;
+        } finally {
+          if (recognize.onclick === suggest) recognize.disabled = false;
+        }
+      };
+      recognize.disabled = false;
+      recognize.onclick = suggest;
+
       if (viewerOverlay.open) viewerAudio.pause();
       if (!speakerModal.open) speakerModal.showModal();
+      focusInput?.focus();
+    }
+
+    // Toutes les phrases ou la voix parle seule, avec leur texte, pour un clonage de voix ulterieur.
+    async function downloadVoiceSamples(jobId, speaker, input, button, notice) {
+      const merged = [...document.querySelectorAll('#speaker-rows .speaker-row')]
+        .filter(row => row.querySelector('.speaker-merge-select').value === speaker.id)
+        .map(row => row.dataset.speakerId);
+      const name = input.value.trim() || speaker.label;
+      const params = new URLSearchParams({ voices: [speaker.id, ...merged].join(','), name });
+      button.disabled = true;
+      notice.textContent = 'Préparation des échantillons de ' + name + '...';
+      try {
+        const response = await fetch('/voice-samples/' + jobId + '?' + params);
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error || 'Échantillons indisponibles.');
+        }
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'voix_' + (name.replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 60) || 'voix') + '.zip';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        notice.textContent = 'Échantillons de ' + name + ' téléchargés.';
+      } catch (error) {
+        notice.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
     }
 
     function closeModal() {
@@ -1142,7 +1556,7 @@
     function saveNames() {
       const names = new Map();
       const merges = new Map();
-      for (const row of document.querySelectorAll('.speaker-row')) {
+      for (const row of document.querySelectorAll('#speaker-rows .speaker-row')) {
         const id = row.dataset.speakerId;
         const name = row.querySelector('.speaker-name-input').value.trim();
         const target = row.querySelector('.speaker-merge-select').value;
@@ -1208,6 +1622,10 @@
       }
     });
     btnDownload.addEventListener('click', () => {
+      if (resultExport.value === 'html') {
+        exportPlayer(resultFeedback).catch(error => { resultFeedback.textContent = error.message; });
+        return;
+      }
       try { downloadTranscript(resultExport.value); }
       catch (error) { resultFeedback.textContent = error.message; }
     });
@@ -1272,12 +1690,22 @@
       document.getElementById('viewer-speaker-names').hidden = !currentJob.speakers.length;
       document.getElementById('viewer-speaker-tools').hidden = !options.length && !speakerUndo;
       document.getElementById('viewer-undo-speaker').hidden = !speakerUndo;
+      const overlaps = currentJob.diarization_overlaps || [];
+      document.getElementById('viewer-overlap-tools').hidden = !overlaps.length;
+      document.getElementById('viewer-overlap-label').textContent = `Paroles simultanées détectées (${overlaps.length})`;
+      const overlapSelect = document.getElementById('viewer-overlap-select');
+      overlapSelect.replaceChildren();
+      overlaps.forEach(({ start, end }, index) =>
+        overlapSelect.append(new Option(`${transcriptTimestamp(start)} à ${transcriptTimestamp(end)}`, index)));
+      document.getElementById('viewer-overlap-play').hidden = currentJob.audio_available === false;
       document.getElementById('viewer-diarize-tools').hidden = !currentJob.rediarize_available;
       document.getElementById('viewer-diarize-label').textContent = currentJob.diarized
         ? 'Ajuster la détection des voix' : 'Détecter les voix';
       document.getElementById('viewer-rediarize').textContent = currentJob.diarized
         ? 'Relancer la détection' : 'Détecter les voix';
       document.getElementById('viewer-rediarize').disabled = rediarizingJob === currentJob;
+      refreshReview();
+      refreshVoiceReview(options);
       updateExportOptions(viewerExport);
       filterViewerRows();
       return options;
@@ -1285,10 +1713,13 @@
 
     function updateExportOptions(select) {
       const hasTimings = currentJob.segments.some(seg => seg.end > seg.start);
+      const playerReady = hasTimings && !!currentJob.audio_available;
       for (const option of select.options) {
         if (option.value === 'srt' || option.value === 'vtt') option.disabled = !hasTimings;
+        if (option.value === 'html') option.disabled = !playerReady;
       }
       if (!hasTimings && ['srt', 'vtt'].includes(select.value)) select.value = 'txt';
+      if (!playerReady && select.value === 'html') select.value = 'txt';
     }
 
     function renderViewerSegments() {
@@ -1331,7 +1762,7 @@
           timeSpan.disabled = job.audio_available === false;
           timeSpan.addEventListener('click', event => {
             event.stopPropagation();
-            seekAndPlay(div);
+            seekAndPlay(seg.start);
           });
           meta.appendChild(timeSpan);
 
@@ -1386,16 +1817,266 @@
       const rows = Array.from(viewerBody.querySelectorAll('.vseg')).filter(row => !row.hidden);
       const row = rows.find(row => Number(row.dataset.end) > viewerAudio.currentTime + 0.1) || rows[0];
       if (row) {
-        seekAndPlay(row, true);
+        seekAndPlay(Number(row.dataset.start), Number(row.dataset.end));
         row.scrollIntoView({ block: 'nearest' });
       }
     }
 
-    function applyRediarization(result, voiceJobId) {
+    function playOverlap() {
+      const select = document.getElementById('viewer-overlap-select');
+      const overlap = currentJob.diarization_overlaps?.[select.value];
+      if (overlap) seekAndPlay(overlap.start, overlap.end);
+    }
+
+    function reviewPassages() {
+      const overlaps = (currentJob.diarization_overlaps || []).map(({ start, end }) => ({
+        key: `overlap:${start}:${end}`, start, end, reason: 'Paroles simultanées',
+      }));
+      const voices = currentJob.speakers.filter(({ id }) => reviewVoiceIds.has(id)
+        && !speakerMerges.has(id) && !speakerNames.has(id)).map(speaker => ({
+        key: 'voice:' + speaker.id, start: speaker.clip_start, end: speaker.clip_end,
+        reason: `${speaker.label} à confirmer`, speakerId: speaker.id,
+      }));
+      const uncertain = acousticReview.uncertain.filter(voiceSuggestionApplies).map(item => ({
+        key: `acoustic:${currentVoiceJobId}:${item.index}:${item.from}`,
+        start: currentJob.segments[item.index].start, end: currentJob.segments[item.index].end,
+        reason: 'Attribution de voix incertaine',
+      }));
+      return [...overlaps, ...voices, ...uncertain].filter(({ start, end }) => Number.isFinite(start) && end > start)
+        .sort((a, b) => a.start - b.start);
+    }
+
+    function refreshReview() {
+      const passages = reviewPassages();
+      const pending = passages.filter(({ key }) => !reviewedPassages.has(key));
+      const index = pending.findIndex(({ key }) => key === currentReview);
+      document.getElementById('viewer-review-tools').hidden = !passages.length;
+      document.getElementById('viewer-next-review').hidden = !pending.length;
+      document.getElementById('viewer-mark-reviewed').hidden = index < 0;
+      document.getElementById('viewer-name-review').hidden = !pending[index]?.speakerId;
+      document.getElementById('viewer-review-status').textContent = index >= 0
+        ? `${index + 1}/${pending.length} · ${pending[index].reason} à ${fmtTime(pending[index].start)}`
+        : pending.length ? `${pending.length} ${pending.length === 1 ? 'passage' : 'passages'} à vérifier`
+          : 'Tous les passages signalés ont été vérifiés.';
+      return pending;
+    }
+
+    function playNextReview() {
+      const pending = refreshReview();
+      if (!pending.length) return;
+      const index = pending.findIndex(({ key }) => key === currentReview);
+      const next = pending[(index + 1) % pending.length];
+      currentReview = next.key;
+      saveViewerEdits();
+      viewerFilter.value = '';
+      filterViewerRows();
+      Array.from(viewerBody.querySelectorAll('.vseg')).find(row =>
+        Number(row.dataset.end) > next.start && Number(row.dataset.start) < next.end
+      )?.scrollIntoView({ block: 'nearest' });
+      seekAndPlay(next.start, next.end);
+      refreshReview();
+    }
+
+    document.getElementById('viewer-next-review').addEventListener('click', playNextReview);
+    document.getElementById('viewer-name-review').addEventListener('click', () => {
+      const speakerId = reviewPassages().find(({ key }) => key === currentReview)?.speakerId;
+      if (speakerId) showSpeakerModal(currentJob, currentVoiceJobId, speakerId);
+    });
+    document.getElementById('viewer-mark-reviewed').addEventListener('click', () => {
+      if (currentReview) reviewedPassages.add(currentReview);
+      currentReview = null;
+      refreshReview();
+      const next = document.getElementById('viewer-next-review');
+      if (!next.hidden) next.focus();
+    });
+
+    function resetVoiceReview() {
+      acousticReview = { confirmed: new Set(), suggestions: [], uncertain: [], running: false, message: '' };
+      document.getElementById('viewer-voice-review').open = false;
+      document.getElementById('viewer-voice-references').open = false;
+    }
+
+    function voiceSuggestionApplies(item) {
+      if (speakerMerges.has(item.from) || speakerMerges.has(item.to)) return false;
+      if (item.kind === 'merge') {
+        const first = speakerNames.get(item.from);
+        const second = speakerNames.get(item.to);
+        return !first || !second || first === second;
+      }
+      const segment = currentJob.segments[item.index];
+      return segment && (segment.speaker_id ?? null) === item.from;
+    }
+
+    function refreshVoiceReview(options) {
+      const panel = document.getElementById('viewer-voice-review');
+      panel.hidden = !currentJob.rediarize_available || !currentJob.audio_available || !currentJob.diarized;
+      if (panel.hidden) return;
+      const comparable = options.length >= 2;
+      document.getElementById('viewer-voice-review-help').textContent = comparable
+        ? 'Compare les passages aux extraits les plus clairs de cet enregistrement.'
+        : 'Une seule voix est affichée. Si vous entendez plusieurs personnes, ajustez la détection des voix.';
+      const refs = document.getElementById('viewer-voice-references');
+      const clean = options.filter(sp => sp.clip_end - sp.clip_start >= 2);
+      refs.hidden = !comparable || !clean.length;
+      const list = document.getElementById('viewer-reference-list');
+      list.replaceChildren(...clean.map(sp => {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const play = document.createElement('button');
+        play.type = 'button';
+        play.textContent = `Écouter ${speakerLabel({ speaker_id: sp.id })}`;
+        play.onclick = () => seekAndPlay(sp.clip_start, sp.clip_end);
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = acousticReview.confirmed.has(sp.id);
+        checkbox.disabled = acousticReview.running;
+        checkbox.onchange = () => checkbox.checked
+          ? acousticReview.confirmed.add(sp.id) : acousticReview.confirmed.delete(sp.id);
+        label.append(checkbox, ' Voix seule et bien attribuée');
+        checkbox.setAttribute('aria-label', `${speakerLabel({ speaker_id: sp.id })} seule et bien attribuée`);
+        row.append(play, label);
+        return row;
+      }));
+      const button = document.getElementById('viewer-check-voices');
+      button.hidden = !comparable;
+      button.disabled = acousticReview.running;
+      refreshVoiceSuggestion();
+    }
+
+    function refreshVoiceSuggestion() {
+      const state = acousticReview;
+      const item = state.suggestions.find(voiceSuggestionApplies);
+      const status = document.getElementById('viewer-voice-review-status');
+      document.getElementById('viewer-voice-suggestion').hidden = !item;
+      if (!item) {
+        status.textContent = state.message;
+        return;
+      }
+      const to = speakerLabel({ speaker_id: item.to });
+      const from = speakerLabel({ speaker_id: item.from }) || 'Voix indéterminée';
+      status.textContent = item.kind === 'merge' ? `Fusion proposée · ${from} et ${to}`
+        : `À ${fmtTime(item.passage.start)} · attribuer à ${to} (actuellement ${from})`;
+    }
+
+    async function checkVoices() {
+      const state = acousticReview;
+      if (state.running) return;
+      const options = () => currentJob.speakers.filter(sp => !speakerMerges.has(sp.id));
+      state.running = true;
+      state.suggestions = [];
+      state.uncertain = [];
+      refreshReview();
+      state.message = 'Comparaison des voix en cours…';
+      refreshVoiceReview(options());
+      try {
+        const { job_id: id } = await fetchJob('/review-voices/' + viewerJobId, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ analysis_id: currentVoiceJobId, confirmed: [...state.confirmed] }),
+        });
+        while (acousticReview === state) {
+          const summary = await fetchJob('/status/' + id + '?summary=1');
+          if (summary.status === 'error') throw new Error(summary.error);
+          if (summary.status === 'done') {
+            const { voice_review: result } = await fetchJob('/status/' + id);
+            if (acousticReview !== state) return;
+            state.suggestions = result.suggestions.filter(voiceSuggestionApplies);
+            state.uncertain = result.uncertain_passages || [];
+            state.message = result.reference_speakers.length < currentJob.speakers.length
+              ? 'Certaines voix manquent de références fiables. Écoutez et confirmez les extraits clairs, puis relancez la comparaison.'
+              : result.checked_passages === 0 ? 'Aucun passage ne dispose de références indépendantes suffisantes.'
+                : `${result.checked_passages} ${result.checked_passages === 1 ? 'passage comparé' : 'passages comparés'}.`
+                  + (state.uncertain.length ? ' Les attributions incertaines sont signalées dans le lecteur.' : ' Aucune autre correction proposée.');
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 1200));
+        }
+      } catch (error) {
+        state.message = error.message;
+      } finally {
+        state.running = false;
+        if (acousticReview === state) {
+          refreshReview();
+          refreshVoiceReview(options());
+        }
+      }
+    }
+
+    function playVoiceSuggestion(key) {
+      const clip = acousticReview.suggestions.find(voiceSuggestionApplies)?.[key];
+      if (clip) seekAndPlay(clip.start, clip.end);
+    }
+
+    function decideVoiceSuggestion(accept) {
+      const state = acousticReview;
+      const item = state.suggestions.find(voiceSuggestionApplies);
+      if (!item) return;
+      state.suggestions = state.suggestions.filter(candidate => candidate !== item);
+      if (!accept) {
+        refreshVoiceSuggestion();
+        if (document.getElementById('viewer-voice-suggestion').hidden) {
+          document.getElementById('viewer-check-voices').focus();
+        }
+        return;
+      }
+      saveViewerEdits();
+      rememberSpeakers();
+      if (item.kind === 'merge') {
+        const [from, to] = speakerNames.has(item.from) ? [item.to, item.from] : [item.from, item.to];
+        speakerMerges = new Map(speakerMerges).set(from, to);
+        state.suggestions = state.suggestions.filter(candidate =>
+          ![item.from, item.to].includes(candidate.from) && ![item.from, item.to].includes(candidate.to));
+      } else {
+        const segment = currentJob.segments[item.index];
+        segment.speaker_id = item.to;
+        segment.speaker = currentJob.speakers.find(sp => sp.id === item.to).label;
+      }
+      if (!state.suggestions.some(voiceSuggestionApplies)) state.message = 'Correction appliquée. Vous pouvez l’annuler.';
+      syncSpeakerResult();
+      renderViewerSegments();
+      const next = document.getElementById('viewer-voice-suggestion').hidden
+        ? 'viewer-undo-speaker' : 'viewer-play-candidate';
+      document.getElementById(next).focus();
+    }
+
+    function carriedSpeakerNames(segments, signatures) {
+      const previousSeconds = new Map();
+      const currentSeconds = new Map();
+      const matches = new Map();
+      currentJob.segments.forEach((segment, index) => {
+        const oldId = resolvedSpeaker(segment.speaker_id);
+        const name = speakerNames.get(oldId);
+        const newId = segments[index].speaker_id;
+        const duration = Math.max(0, segment.end - segment.start);
+        if (name) previousSeconds.set(name, (previousSeconds.get(name) || 0) + duration);
+        if (newId) currentSeconds.set(newId, (currentSeconds.get(newId) || 0) + duration);
+        if (!name || !newId || !duration) return;
+        const byName = matches.get(newId) || new Map();
+        const match = byName.get(name) || { seconds: 0, voiceIds: new Set() };
+        match.seconds += duration;
+        match.voiceIds.add(oldId);
+        match.voiceIds.add(segment.speaker_id);
+        byName.set(name, match);
+        matches.set(newId, byName);
+      });
+      const scores = Array.from(matches, ([id, byName]) => [id, Array.from(byName, ([name, match]) => {
+        const [before, after] = signatures || [];
+        const currentVector = after?.voices?.[id];
+        const comparable = before?.model && before.model === after?.model && currentVector
+          ? Array.from(match.voiceIds, voiceId => before.voices?.[voiceId]).filter(Boolean) : [];
+        const voiceAgrees = !comparable.length || comparable.some(vector => voiceScore(vector, currentVector) >= 0.75);
+        const score = voiceAgrees ? match.seconds / Math.max(previousSeconds.get(name), currentSeconds.get(id)) : 0;
+        return { name, score };
+      })]);
+      return strongestNames(scores, 0.75, 0.15);
+    }
+
+    function applyRediarization(result, voiceJobId, signatures) {
       if (result.segments.length !== currentJob.segments.length || result.segments.some((segment, i) =>
         segment.start !== currentJob.segments[i].start || segment.end !== currentJob.segments[i].end
       )) throw new Error('Les passages ne correspondent plus au résultat d’origine.');
 
+      const names = carriedSpeakerNames(result.segments, signatures);
       rememberSpeakers();
       currentJob.segments.forEach((segment, i) => {
         segment.speaker_id = result.segments[i].speaker_id;
@@ -1404,10 +2085,15 @@
       Object.assign(currentJob, {
         diarized: true, speakers: result.speakers, diarization_warning: null,
         speaker_options: result.speaker_options, diarization_turns: result.diarization_turns,
+        diarization_raw_turns: result.diarization_raw_turns, diarization_overlaps: result.diarization_overlaps,
       });
       currentVoiceJobId = voiceJobId;
-      speakerNames = new Map();
+      resetVoiceReview();
+      speakerNames = names;
       speakerMerges = new Map();
+      reviewVoiceIds = new Set();
+      reviewedPassages = new Set();
+      currentReview = null;
       syncSpeakerResult();
     }
 
@@ -1432,8 +2118,13 @@
           if (summary.status === 'done') {
             const result = await fetchJob('/status/' + id);
             if (currentJob !== original) return;
+            const previousVoiceJob = currentVoiceJobId;
+            const signatures = speakerNames.size ? await Promise.all([previousVoiceJob, id].map(voiceJob =>
+              fetchJob('/voice-signatures/' + voiceJob, { cache: 'no-store' })
+            )).catch(() => null) : null;
+            if (currentJob !== original) return;
             if (viewerOverlay.open) saveViewerEdits();
-            applyRediarization(result, id);
+            applyRediarization(result, id, previousVoiceJob === currentVoiceJobId ? signatures : null);
             if (viewerOverlay.open) renderViewerSegments();
             const count = result.speakers.length;
             viewerNotice.textContent = count + (count === 1 ? ' voix détectée.' : ' voix détectées.')
@@ -1451,10 +2142,9 @@
       }
     }
 
-    function seekAndPlay(segEl, passageOnly = false) {
-      const start = parseFloat(segEl.dataset.start);
+    function seekAndPlay(start, end = null) {
       if (currentJob.audio_available !== false && Number.isFinite(start)) {
-        passageEnd = passageOnly ? Number(segEl.dataset.end) : null;
+        passageEnd = end;
         viewerAudio.currentTime = start;
         viewerAudio.play().catch(() => { viewerNotice.textContent = 'Lecture de l’audio indisponible.'; });
       }
@@ -1531,9 +2221,12 @@
         return JSON.stringify({
           title: currentJob.title, language: currentJob.language,
           duration_secs: currentJob.duration_secs, model: currentJob.model_used,
+          source_range: currentJob.source_range ?? null,
           diarized: !!currentJob.diarized,
           speaker_options: currentJob.speaker_options,
           diarization_turns: currentJob.diarization_turns || [],
+          diarization_raw_turns: currentJob.diarization_raw_turns ?? null,
+          diarization_overlaps: currentJob.diarization_overlaps || [],
           transcript: editedTranscript(), segments,
         }, null, 2) + '\n';
       }
@@ -1566,8 +2259,38 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
 
+    // Page HTML autonome : l'audio, le texte corrige et les noms donnes aux voix, pour relire sans LEX-IA.
+    async function exportPlayer(notice) {
+      const simultaneous = currentJob.diarized ? simultaneousSegments() : new Set();
+      const segments = currentJob.segments.map((segment, index) => ({
+        start: segment.start, end: segment.end, text: segment.text,
+        speaker: currentJob.diarized ? speakerLabel(segment) ?? null : null,
+        simultaneous: simultaneous.has(index),
+      }));
+      notice.textContent = 'Préparation de la page d’écoute...';
+      const response = await fetch('/export-player/' + currentJobId, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: currentJob.title || null, segments }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || 'La page d’écoute n’a pas pu être préparée.');
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = (currentJob.title || 'transcription').slice(0, 150).replace(/[^a-z0-9_-]/gi, '_') + '.html';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      transcriptDirty = false;
+      notice.textContent = 'Page d’écoute téléchargée : ouvrez-la dans un navigateur, l’audio est inclus.';
+    }
+
     function exportViewerTranscript() {
       saveViewerEdits();
+      if (viewerExport.value === 'html') {
+        exportPlayer(viewerNotice).catch(error => { viewerNotice.textContent = error.message; });
+        return;
+      }
       try {
         downloadTranscript(viewerExport.value);
         viewerNotice.textContent = 'Export ' + viewerExport.value.toUpperCase() + ' lancé.';
@@ -1575,6 +2298,138 @@
         viewerNotice.textContent = error.message;
       }
     }
+
+    // ---- Reprise et brouillon local ----
+    const lastJobKey = 'lexia-last-job-v1';
+    const draftKey = 'lexia-transcript-draft-v1';
+    const recoveryTools = document.getElementById('recovery-tools');
+    const resumeButton = document.getElementById('btn-resume-job');
+    const openDraftButton = document.getElementById('btn-open-draft');
+    const deleteDraftButton = document.getElementById('btn-delete-draft');
+    const recoveryStatus = document.getElementById('recovery-status');
+
+    function readRecovery(key) {
+      try {
+        return JSON.parse(localStorage.getItem(key) || 'null');
+      } catch {
+        return null;
+      }
+    }
+
+    function isJobId(id) {
+      return typeof id === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(id);
+    }
+
+    function savedDraft() {
+      const draft = readRecovery(draftKey);
+      return isJobId(draft?.jobId) && Array.isArray(draft.job?.segments) && Array.isArray(draft.job?.speakers)
+        ? draft : null;
+    }
+
+    function refreshRecoveryControls() {
+      const last = readRecovery(lastJobKey);
+      resumeButton.hidden = !isJobId(last?.id) || last.id === lastJobId;
+      openDraftButton.hidden = !savedDraft();
+      deleteDraftButton.hidden = openDraftButton.hidden;
+      recoveryStatus.hidden = !recoveryStatus.textContent;
+      recoveryTools.hidden = resumeButton.hidden && openDraftButton.hidden && recoveryStatus.hidden;
+    }
+
+    function rememberJob(id, recognizeNames) {
+      if (!isJobId(id)) return;
+      try {
+        localStorage.setItem(lastJobKey, JSON.stringify({ id, recognizeNames: !!recognizeNames }));
+        recoveryStatus.textContent = '';
+      } catch {
+        // Le suivi reste disponible pour la durée de cet onglet.
+      }
+      refreshRecoveryControls();
+    }
+
+    function forgetJob(id) {
+      if (readRecovery(lastJobKey)?.id !== id) return;
+      try {
+        localStorage.removeItem(lastJobKey);
+      } catch {
+        // Le résultat du serveur reste prioritaire si le navigateur refuse l’écriture.
+      }
+      refreshRecoveryControls();
+    }
+
+    function saveDraft(notice) {
+      if (!currentJob || !currentJobId) return;
+      const previous = savedDraft();
+      if (previous && previous.jobId !== currentJobId && !window.confirm('Remplacer le brouillon enregistré ?')) return;
+      if (viewerOverlay.open) saveViewerEdits();
+      const job = { ...currentJob };
+      delete job.logs;
+      const draft = { jobId: currentJobId, voiceJobId: currentVoiceJobId, job,
+        names: [...speakerNames], merges: [...speakerMerges], reviewVoiceIds: [...reviewVoiceIds],
+        reviewedPassages: [...reviewedPassages] };
+      try {
+        localStorage.setItem(draftKey, JSON.stringify(draft));
+        transcriptDirty = false;
+        notice.textContent = 'Brouillon enregistré dans ce navigateur.';
+        refreshRecoveryControls();
+      } catch {
+        notice.textContent = 'Le brouillon n’a pas pu être enregistré. Utilisez Exporter pour conserver vos corrections.';
+      }
+    }
+
+    async function openDraft() {
+      const draft = savedDraft();
+      if (!draft || !canReplaceTranscript()) return;
+      setSubmitsDisabled(true);
+      const job = { ...draft.job, audio_available: false, rediarize_available: false, voice_samples_available: false };
+      let voiceJobId = null;
+      try {
+        const live = await fetchJob('/status/' + draft.jobId + '?summary=1');
+        if (live.status === 'done') {
+          job.audio_available = !!live.audio_available;
+          job.rediarize_available = !!live.rediarize_available;
+          job.voice_samples_available = !!live.voice_samples_available;
+          voiceJobId = draft.voiceJobId;
+        }
+      } catch {
+        // Le texte local peut être rouvert après l’expiration du résultat serveur.
+      }
+      try {
+        await showResult(job, draft.jobId, { draft: { ...draft, voiceJobId } });
+        resultFeedback.textContent = job.audio_available ? 'Brouillon local ouvert.'
+          : 'Brouillon local ouvert. L’audio est indisponible, le texte reste exportable.';
+      } catch {
+        recoveryStatus.textContent = 'Ce brouillon ne peut pas être ouvert.';
+      } finally {
+        setSubmitsDisabled(false);
+        refreshRecoveryControls();
+      }
+    }
+
+    resumeButton.addEventListener('click', () => {
+      const last = readRecovery(lastJobKey);
+      if (!isJobId(last?.id) || !canReplaceTranscript()) return;
+      initJob();
+      setSubmitsDisabled(true);
+      setStatus('queued');
+      startPolling(last.id, { recognizeNames: last.recognizeNames === true });
+    });
+    openDraftButton.addEventListener('click', openDraft);
+    deleteDraftButton.addEventListener('click', () => {
+      if (!window.confirm('Supprimer le brouillon enregistré dans ce navigateur ?')) return;
+      try {
+        localStorage.removeItem(draftKey);
+        recoveryStatus.textContent = 'Brouillon supprimé.';
+      } catch {
+        recoveryStatus.textContent = 'Le navigateur n’a pas pu supprimer le brouillon.';
+      }
+      refreshRecoveryControls();
+    });
+    document.getElementById('btn-save-draft').addEventListener('click', () => saveDraft(resultFeedback));
+    document.getElementById('viewer-save-draft').addEventListener('click', () =>
+      saveDraft(document.getElementById('viewer-draft-status')));
+    updateSourceActions();
+    updateClipSelection();
+    refreshRecoveryControls();
 
     viewerOverlay.addEventListener('cancel', event => {
       event.preventDefault();
