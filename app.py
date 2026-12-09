@@ -380,7 +380,8 @@ def convert_to_wav(src_path: str, dst_path: str, limit: int, start: int = 0,
          "-protocol_whitelist", "file,pipe",
          "-format_whitelist", "wav,mp3,flac,ogg,aac,mov,matroska,webm,avi,asf,mpeg,mpegts,aiff",
          *seek, "-i", src_path, "-map", "0:a:0",
-         "-t", str(limit), *resample, "-ac", "1", dst_path],
+         # 16 bits : la precision des echantillons de voix ; en 24 bits, le FLAC pese plus du double.
+         "-t", str(limit), *resample, "-ac", "1", "-sample_fmt", "s16", dst_path],
         capture_output=True,
         check=True,
         timeout=MEDIA_TIMEOUT,
@@ -875,17 +876,67 @@ INTERRUPTED_LAST_WORDS = frozenset({
     "notre", "nos", "votre", "vos", "leurs",
 })
 
+_NOUN_DETERMINERS = frozenset({
+    "le", "la", "les", "l'", "un", "une", "des", "du", "au", "aux", "ce", "cet", "cette", "ces", "mon", "ma",
+    "mes", "ton", "ta", "tes", "son", "sa", "ses", "notre", "nos", "votre", "vos", "leur", "leurs", "quel",
+    "quelle", "quels", "quelles",
+})
+_PREPOSITIONS = frozenset({
+    "à", "de", "d'", "avec", "pour", "sans", "chez", "sur", "sous", "contre", "vers", "entre", "par", "comme",
+    "après", "avant", "derrière", "devant", "envers", "malgré", "selon", "sauf",
+})
+# Certains de ces mots finissent pourtant une phrase selon le mot qui les precede ("" : debut de phrase) :
+# "avec elle.", "c'est elle.", "coupe le son.", "pas de sous.", "les leurs.", "il entre.", "dis donc.".
+COMPLETE_AFTER = {
+    "elle": _PREPOSITIONS | {"", "est", "c'est", "était", "c'était"},
+    "elles": _PREPOSITIONS | {"", "sont", "étaient"},
+    "son": _NOUN_DETERMINERS, "ton": _NOUN_DETERMINERS, "leurs": _NOUN_DETERMINERS,
+    "car": _NOUN_DETERMINERS, "vers": _NOUN_DETERMINERS,
+    "sous": _NOUN_DETERMINERS | {"de", "d'"},
+    "entre": frozenset({"", "je", "il", "elle", "on", "qui", "ça"}),
+    "donc": frozenset({"dis", "dites", "allez", "allons", "viens", "venez", "tiens", "tenez", "voyons",
+                       "regarde", "regardez", "écoute", "écoutez", "attends", "attendez"}),
+}
+
+# Mots frequents propres a chaque langue, pour reconnaitre un enregistrement francais en mode automatique.
+FRENCH_MARKERS = frozenset({
+    "le", "la", "les", "des", "du", "et", "est", "je", "il", "elle", "pas", "une", "que", "qui", "c'est",
+    "pour", "dans", "avec", "mais", "ce", "nous", "vous", "ça", "oui", "très", "sur",
+})
+ENGLISH_MARKERS = frozenset({
+    "the", "and", "is", "you", "i", "it", "that", "to", "of", "what", "this", "not", "are", "was", "yes",
+    "with", "for", "have", "we", "they", "but", "my", "your", "do",
+})
+
+
+def _normalized(token: str) -> str:
+    return token.lower().replace("\N{RIGHT SINGLE QUOTATION MARK}", "'").strip(",;:.?!\N{HORIZONTAL ELLIPSIS}")
+
+
+def _looks_french(words) -> bool:
+    tokens = [_normalized(token) for word in words for token in word.word.split()]
+    return sum(token in FRENCH_MARKERS for token in tokens) > sum(token in ENGLISH_MARKERS for token in tokens)
+
 
 def _mark_interruptions(words) -> None:
     """Remplace par "..." le point pose apres un mot qui ne peut pas finir une phrase en francais."""
+    before = ""
     for word in words:
+        tokens = word.word.split()
+        if not tokens:
+            continue
+        if len(tokens) > 1:
+            before = tokens[-2]
         text = word.word.rstrip()
         if text.endswith(".") and not text.endswith(".."):
-            last = text[:-1].strip()
+            last = tokens[-1][:-1]
+            normalized = _normalized(last)
+            previous = "" if before.endswith(SENTENCE_END) else _normalized(before)
             # Un sigle en capitales ("le LA.") n'est pas un article.
-            normalized = last.lower().replace("\N{RIGHT SINGLE QUOTATION MARK}", "'")
-            if not last.isupper() and normalized in INTERRUPTED_LAST_WORDS:
+            if (not last.isupper() and normalized in INTERRUPTED_LAST_WORDS
+                    and previous not in COMPLETE_AFTER.get(normalized, ())):
                 word.word = text[:-1] + "..."
+        before = tokens[-1]
 
 
 def _transcribe_words(wav_path: str, language: str, job_id: str | None = None) -> list:
@@ -912,7 +963,7 @@ def _transcribe_words(wav_path: str, language: str, job_id: str | None = None) -
         words += _timed_words(aligned, start / SAMPLE_RATE, end / SAMPLE_RATE)
         if job_id:
             jobs[job_id]["processed_secs"] = end / SAMPLE_RATE
-    if language in ("fr", "auto"):
+    if language == "fr" or (language == "auto" and _looks_french(words)):
         _mark_interruptions(words)
     return words
 
@@ -1367,6 +1418,12 @@ def index():
     return send_from_directory(STATIC_DIR, "index.html")
 
 
+@app.route("/clerk.js")
+def clerk_script():
+    # max_age=0 : le navigateur revalide le script a chaque chargement, une mise a jour s'applique tout de suite.
+    return send_from_directory(STATIC_DIR, "clerk.js", max_age=0)
+
+
 @app.route("/health")
 def health():
     with jobs_lock:
@@ -1660,16 +1717,24 @@ def _attach_player_words(directory: Path, segments: list[dict]) -> None:
 
 
 def _player_audio(directory: Path) -> bytes:
-    """Audio MP3 mono de la page exportee, depuis la meilleure source gardee pour ce resultat."""
+    """
+    Audio de la page exportee, depuis la meilleure source gardee pour ce resultat : AAC mono 32 kbit/s
+    en M4A, deux fois plus leger que le MP3 a qualite de voix egale et lu par tous les navigateurs
+    (Safari lit mal l'Opus depuis un Blob). Le M4A passe par un fichier : son index s'ecrit a la fin.
+    """
     source = next((directory / name for name in (VOICE_FILE, "source.wav", "audio.mp3")
                    if (directory / name).is_file()), None)
     if source is None:
         raise FileNotFoundError(directory)
-    return subprocess.run(
-        [FFMPEG_BIN, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(source),
-         "-map", "0:a:0", "-ac", "1", "-b:a", "64k", "-f", "mp3", "pipe:1"],
-        capture_output=True, check=True, timeout=MEDIA_TIMEOUT,
-    ).stdout
+    with tempfile.TemporaryDirectory(dir=directory) as tmpdir:
+        target = Path(tmpdir) / "player.m4a"
+        subprocess.run(
+            [FFMPEG_BIN, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(source),
+             "-map", "0:a:0", "-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", "32k",
+             "-movflags", "+faststart", str(target)],
+            capture_output=True, check=True, timeout=MEDIA_TIMEOUT,
+        )
+        return target.read_bytes()
 
 
 def _render_player(title: str, duration, segments: list[dict], audio: bytes) -> str:
@@ -1678,9 +1743,10 @@ def _render_player(title: str, duration, segments: list[dict], audio: bytes) -> 
                       ensure_ascii=False)
     # Le JSON est place dans une balise script : aucun "<" ne doit pouvoir la refermer.
     values = {"TITLE": html.escape(title), "DATA": data.replace("<", "\\u003c"),
-              "AUDIO": base64.b64encode(audio).decode("ascii")}
+              "AUDIO": base64.b64encode(audio).decode("ascii"),
+              "CLERK": (STATIC_DIR / "clerk.js").read_text(encoding="utf-8")}
     # Remplacement en une passe : un texte transcrit ne peut pas injecter un autre champ.
-    return re.sub(r"__LEXIA_(TITLE|DATA|AUDIO)__", lambda match: values[match.group(1)],
+    return re.sub(r"__LEXIA_(TITLE|DATA|AUDIO|CLERK)__", lambda match: values[match.group(1)],
                   PLAYER_TEMPLATE.read_text(encoding="utf-8"))
 
 

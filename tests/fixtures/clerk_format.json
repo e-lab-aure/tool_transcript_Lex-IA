@@ -1,0 +1,10 @@
+{
+  "segments": [
+    {"start": 3725.2, "end": 3727.0, "text": "Tu avais eu combien,", "speaker": "Locuteur 1"},
+    {"start": 3727.1, "end": 3728.0, "text": "J'avais eu 20.", "speaker": "Locuteur 2"},
+    {"start": 3730.0, "end": 3735.0, "text": "D'accord pour moi.", "speaker": "Locuteur 1"},
+    {"start": 3736.0, "end": 3738.0, "text": "Et ensuite on verra", "speaker": "Locuteur 1"}
+  ],
+  "overlaps": [{"start": 3726.5, "end": 3727.0}, {"start": 3731.0, "end": 3732.5}],
+  "expected": "LOCUTEUR 1 (1:02:05) : Tu avais eu combien...\n\nLOCUTEUR 2 (1:02:07) : J'avais eu 20.\n\nLOCUTEUR 1 (1:02:10) : D'accord pour moi. (propos simultanés) Et ensuite on verra..."
+}

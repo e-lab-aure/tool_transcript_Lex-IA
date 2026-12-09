@@ -80,6 +80,7 @@
 
 <script type="application/json" id="lexia-data">__LEXIA_DATA__</script>
 <script type="text/plain" id="lexia-audio">__LEXIA_AUDIO__</script>
+<script>__LEXIA_CLERK__</script>
 <script>
   "use strict";
   const data = JSON.parse(document.getElementById("lexia-data").textContent);
@@ -94,13 +95,6 @@
   let audioBytes = null;
   let marks = [];
   let active = null;
-
-  function clock(seconds) {
-    const total = Math.floor(seconds);
-    const hours = Math.floor(total / 3600);
-    const rest = String(Math.floor(total % 3600 / 60)).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0");
-    return hours ? hours + ":" + rest : rest;
-  }
 
   function say(message) { status.textContent = message; }
 
@@ -167,7 +161,7 @@
         who.type = "button";
         who.className = "who";
         who.dataset.s = segment.start;
-        who.textContent = (speaker ? speaker.toUpperCase() + " " : "") + "(" + clock(segment.start) + ")" + (speaker ? " :" : "");
+        who.textContent = (speaker ? speaker.toUpperCase() + " " : "") + "(" + clerkClock(segment.start) + ")" + (speaker ? " :" : "");
         if (speaker) who.style.setProperty("--speaker", speakerColor(speaker));
         paragraph.append(who, " ");
         transcript.append(paragraph);
@@ -293,28 +287,9 @@
     location.reload();
   });
 
-  // Meme compte rendu que LEX-IA : un paragraphe par prise de parole, "..." sur une phrase coupee.
+  // Meme compte rendu que LEX-IA (clerk.js), precede du titre.
   function transcriptText() {
-    const lines = [data.title, ""];
-    let current = null;
-    const flush = () => {
-      if (!current) return;
-      const text = current.parts.join(" ");
-      const head = current.speaker ? current.speaker.toUpperCase() + " (" + clock(current.start) + ") : " : "";
-      lines.push(head + text, "");
-    };
-    data.segments.forEach((segment, index) => {
-      if (!current || segment.speaker !== current.speaker || !segment.speaker) {
-        flush();
-        current = { speaker: segment.speaker, start: segment.start, parts: [] };
-      }
-      let text = segment.text;
-      const last = index === data.segments.length - 1 || data.segments[index + 1].speaker !== segment.speaker;
-      if (segment.speaker && last && !/[.?!…]$/.test(text)) text = text.replace(/[,;:\s]+$/, "") + "...";
-      current.parts.push(text + (segment.simultaneous ? " (propos simultanés)" : ""));
-    });
-    flush();
-    return lines.join("\n");
+    return data.title + "\n\n" + clerkTranscript(data.segments) + "\n";
   }
 
   const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -371,7 +346,7 @@
   }
 
   document.getElementById("get-audio").addEventListener("click", () => {
-    try { requireAudio(); download(new Blob([audioBytes], { type: "audio/mpeg" }), baseName + ".mp3"); }
+    try { requireAudio(); download(new Blob([audioBytes], { type: "audio/mp4" }), baseName + ".m4a"); }
     catch (error) { say(error.message); }
   });
   document.getElementById("get-text").addEventListener("click", () => {
@@ -381,7 +356,7 @@
     try {
       requireAudio();
       download(zip([
-        { name: baseName + ".mp3", data: audioBytes },
+        { name: baseName + ".m4a", data: audioBytes },
         { name: baseName + ".txt", data: new TextEncoder().encode(transcriptText()) },
       ]), baseName + ".zip");
     } catch (error) { say(error.message); }
@@ -391,7 +366,7 @@
   document.title = data.title;
   const speakers = [...new Set(data.segments.map(segment => segment.speaker).filter(Boolean))];
   document.getElementById("meta").textContent = [
-    data.duration ? "Durée " + clock(data.duration) : "",
+    data.duration ? "Durée " + clerkClock(data.duration) : "",
     speakers.length ? speakers.length + " voix : " + speakers.join(", ") : "",
     "Exporté le " + data.exported,
   ].filter(Boolean).join(" · ");
@@ -400,11 +375,11 @@
 
   // L'audio est inclus dans la page : elle fonctionne sans connexion et sans autre fichier.
   const encoded = document.getElementById("lexia-audio").textContent.trim();
-  fetch("data:audio/mpeg;base64," + encoded)
+  fetch("data:audio/mp4;base64," + encoded)
     .then(response => response.arrayBuffer())
     .then(buffer => {
       audioBytes = new Uint8Array(buffer);
-      audio.src = URL.createObjectURL(new Blob([audioBytes], { type: "audio/mpeg" }));
+      audio.src = URL.createObjectURL(new Blob([audioBytes], { type: "audio/mp4" }));
     })
     .catch(() => say("L’audio n’a pas pu être chargé dans ce navigateur."));
 </script>

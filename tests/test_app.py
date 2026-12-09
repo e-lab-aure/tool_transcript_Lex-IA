@@ -1,4 +1,5 @@
 import io
+import json
 import re
 import subprocess
 import tempfile
@@ -119,6 +120,23 @@ class AppTests(unittest.TestCase):
         self.assertEqual("".join(w.word for w in words).strip(),
                          "j'ai mis par... Tu sais, c'est... Je viens avec. Du LA. Je te cache pas qu’... Fini.")
 
+    def test_words_that_can_end_a_sentence_are_judged_by_the_word_before(self):
+        complete = ("J'en ai parlé avec elle. C'est elle. Coupe le son. J'ai pas de sous. Ce sont les leurs. "
+                    "Dis donc. Il entre. Elle.")
+        cut = "Et elle. C'est son. Il y en a entre. Et donc. J'ai pensé à leurs."
+        words = [word(i, i + 0.5, token) for i, token in enumerate(f"{complete} {cut}".split())]
+        app._mark_interruptions(words)
+        self.assertEqual("".join(w.word for w in words).strip(),
+                         complete + " Et elle... C'est son... Il y en a entre... Et donc... J'ai pensé à leurs...")
+
+    def test_automatic_language_marks_interruptions_only_on_french(self):
+        def tokens(text):
+            return [word(i, i + 0.5, token) for i, token in enumerate(text.split())]
+
+        self.assertTrue(app._looks_french(tokens("Je pense que c'est le bon moment pour la.")))
+        self.assertFalse(app._looks_french(tokens("I think that is the right time. Tell me. Come on.")))
+        self.assertFalse(app._looks_french(tokens("Tell me. Come on.")))
+
     def test_page_offers_exactly_the_supported_languages(self):
         page = Path(app.__file__).with_name("static").joinpath("index.html").read_text(encoding="utf-8")
         select = page.split('<select id="lang-select">', 1)[1].split("</select>", 1)[0]
@@ -126,7 +144,6 @@ class AppTests(unittest.TestCase):
 
     def test_player_page_embeds_audio_words_and_safe_text(self):
         import base64
-        import json
 
         job_id = "00000000-0000-4000-8000-000000000002"
         with tempfile.TemporaryDirectory() as root, patch.object(app, "JOB_ROOT", Path(root)):
@@ -151,14 +168,15 @@ class AppTests(unittest.TestCase):
                 response.close()
             finally:
                 app.jobs.pop(job_id, None)
-        self.assertEqual(page.count("</script>"), 3)  # seulement les trois balises de la page
+        self.assertEqual(page.count("</script>"), 4)  # seulement les quatre balises de la page
+        self.assertIn("function clerkTranscript", page)  # meme compte rendu que LEX-IA
         self.assertIn("<title>Réunion &lt;/script&gt;</title>", page)
         data = json.loads(page.split('id="lexia-data">', 1)[1].split("</script>", 1)[0])
         self.assertEqual(data["segments"][0]["words"], [[0.0, 0.4, "Bonjour"], [0.5, 0.9, "Alice."]])
         self.assertNotIn("words", data["segments"][1])  # texte modifie : le passage entier reste cliquable
         self.assertEqual(data["segments"][1]["text"], "Salut </script><b>.")
         audio = base64.b64decode(page.split('id="lexia-audio">', 1)[1].split("</script>", 1)[0])
-        self.assertTrue(audio[:3] == b"ID3" or audio[0] == 0xFF)
+        self.assertEqual(audio[4:8], b"ftyp")  # M4A, lu par tous les navigateurs
 
     def test_voice_clips_keep_only_solo_sentences_of_the_voice(self):
         tokens = ("Bonjour je suis Alice et je parle seule. Ici Bob coupe. "
@@ -399,18 +417,12 @@ class AppTests(unittest.TestCase):
                          "LOCUTEUR 1 (00:00) : Je pense que oui. Et toi alors ?\n\n"
                          "LOCUTEUR 2 (00:05) : Moi je suis d'accord. Bien.")
 
-    def test_clerk_transcript_marks_interruptions_and_simultaneous_speech(self):
-        segments = [
-            {"start": 3725.2, "end": 3727.0, "text": "Tu avais eu combien,", "speaker": "Locuteur 1"},
-            {"start": 3727.1, "end": 3728.0, "text": "J'avais eu 20.", "speaker": "Locuteur 2"},
-            {"start": 3730.0, "end": 3735.0, "text": "D'accord pour moi.", "speaker": "Locuteur 1"},
-        ]
+    def test_clerk_transcript_matches_the_shared_reference(self):
+        # Meme fichier que tests/test_editor.cjs : le serveur et clerk.js produisent le meme texte.
         # Le premier chevauchement dure moins d'une seconde : il n'est pas signale.
-        overlaps = [{"start": 3726.5, "end": 3727.0}, {"start": 3731.0, "end": 3732.5}]
-        self.assertEqual(app._diarized_transcript(segments, overlaps),
-                         "LOCUTEUR 1 (1:02:05) : Tu avais eu combien...\n\n"
-                         "LOCUTEUR 2 (1:02:07) : J'avais eu 20.\n\n"
-                         "LOCUTEUR 1 (1:02:10) : D'accord pour moi. (propos simultanés)")
+        case = json.loads(Path(__file__).with_name("fixtures").joinpath("clerk_format.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(app._diarized_transcript(case["segments"], case["overlaps"]), case["expected"])
 
     def test_voice_changes_inside_a_sentence_only_on_a_capitalized_word(self):
         def sentence(text):

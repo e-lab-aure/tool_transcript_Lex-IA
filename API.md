@@ -569,7 +569,7 @@ unknown speaker ID.
 
 ### 16. `POST /export-player/<job_id>` - Download a standalone listening page
 
-Builds one self-contained HTML file: the audio (MP3 mono 64 kbit/s, embedded),
+Builds one self-contained HTML file: the audio (AAC mono 32 kbit/s in M4A, embedded),
 the transcript and a player. It opens offline in any browser. Clicking a word or
 a speaker name seeks the audio; during playback the word heard is highlighted and
 followed. Readers can correct the text (kept in their browser's local storage) and

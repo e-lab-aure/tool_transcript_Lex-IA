@@ -523,8 +523,9 @@
     </div>
   </dialog>
 
+  <script src="/clerk.js"></script>
   <script>
-    const btnSubmit     = document.getElementById('btn-submit');
+    const btnSubmit    = document.getElementById('btn-submit');
     const urlInput      = document.getElementById('url-input');
     const langSelect    = document.getElementById('lang-select');
     const statusBar     = document.getElementById('status-bar');
@@ -1304,44 +1305,20 @@
       return minutes + ':' + (centiseconds % 6000 / 100).toFixed(2).padStart(5, '0');
     }
 
-    function transcriptClock(seconds) {
-      const total = Math.floor(seconds);
-      const hours = Math.floor(total / 3600);
-      const clock = String(Math.floor(total % 3600 / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
-      return hours ? hours + ':' + clock : clock;
-    }
-
-    // Passages pendant lesquels deux voix parlent ensemble au moins une seconde.
-    function simultaneousSegments() {
-      const segments = currentJob.segments;
-      const simultaneous = new Set();
-      for (const { start, end } of currentJob.diarization_overlaps || []) {
-        if (end - start < 1) continue;
-        const started = segments.findLastIndex(segment => segment.start <= start);
-        simultaneous.add(Math.max(started, 0));
-      }
-      return simultaneous;
+    // Passages avec les noms donnes aux voix, tels que le compte rendu et la page d'ecoute les montrent.
+    function clerkSegments() {
+      const simultaneous = currentJob.diarized
+        ? simultaneousIndexes(currentJob.segments, currentJob.diarization_overlaps) : new Set();
+      return currentJob.segments.map((segment, index) => ({
+        start: segment.start, end: segment.end, text: segment.text,
+        speaker: currentJob.diarized ? speakerLabel(segment) ?? null : null,
+        simultaneous: simultaneous.has(index),
+      }));
     }
 
     function editedTranscript() {
       if (!currentJob.segments?.length) return currentJob.transcript || '';
-      if (!currentJob.diarized) return currentJob.segments.map(segment => segment.text).join('\n');
-      // Compte rendu facon greffier, comme le texte produit par le serveur (_diarized_transcript).
-      const segments = currentJob.segments;
-      const simultaneous = simultaneousSegments();
-      const paragraphs = [];
-      segments.forEach((segment, index) => {
-        const speaker = speakerLabel(segment);
-        if (paragraphs.at(-1)?.speaker !== speaker) paragraphs.push({ speaker, start: segment.start, parts: [] });
-        paragraphs.at(-1).parts.push({ text: segment.text, overlapped: simultaneous.has(index) });
-      });
-      return paragraphs.map(({ speaker, start, parts }) => {
-        const text = parts.map(({ text, overlapped }, position) => {
-          if (position === parts.length - 1 && !/[.?!…]$/.test(text)) text = text.replace(/[,;:\s]+$/, '') + '...';
-          return text + (overlapped ? ' (propos simultanés)' : '');
-        }).join(' ');
-        return String(speaker).toUpperCase() + ' (' + transcriptClock(start) + ') : ' + text;
-      }).join('\n\n');
+      return clerkTranscript(clerkSegments());
     }
 
     function syncSpeakerResult() {
@@ -2261,12 +2238,7 @@
 
     // Page HTML autonome : l'audio, le texte corrige et les noms donnes aux voix, pour relire sans LEX-IA.
     async function exportPlayer(notice) {
-      const simultaneous = currentJob.diarized ? simultaneousSegments() : new Set();
-      const segments = currentJob.segments.map((segment, index) => ({
-        start: segment.start, end: segment.end, text: segment.text,
-        speaker: currentJob.diarized ? speakerLabel(segment) ?? null : null,
-        simultaneous: simultaneous.has(index),
-      }));
+      const segments = clerkSegments();
       notice.textContent = 'Préparation de la page d’écoute...';
       const response = await fetch('/export-player/' + currentJobId, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },

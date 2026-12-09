@@ -53,6 +53,7 @@ const context = vm.createContext({
   fetch: async () => ({ ok: false, status: 404, json: async () => ({ error: 'Job expiré' }) }),
 });
 const html = fs.readFileSync('static/index.html', 'utf8');
+vm.runInContext(fs.readFileSync('static/clerk.js', 'utf8'), context);
 vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], context);
 
 function speakerRow(id, name, target = '') {
@@ -271,23 +272,19 @@ async function run() {
   assert.equal(document.getElementById('btn-submit').disabled, false);
   assert.equal(document.getElementById('error-msg').textContent, 'Job expiré');
   assert.equal(storage.has('lexia-last-job-v1'), false);
+  // Meme fichier de reference que tests/test_app.py : clerk.js et le serveur produisent le meme texte.
+  const clerk = JSON.parse(fs.readFileSync('tests/fixtures/clerk_format.json', 'utf8'));
+  context.clerkCase = clerk;
   vm.runInContext(`
+    speakerNames = new Map();
     currentJob = {
       diarized: true,
-      speakers: [{ id: 'x', label: 'Locuteur 3' }, { id: 'y', label: 'Locuteur 4' }],
-      segments: [
-        { start: 3725.2, end: 3727, text: 'Tu avais eu combien,', speaker: 'Locuteur 3', speaker_id: 'x' },
-        { start: 3727.1, end: 3728, text: "J'avais eu 20.", speaker: 'Locuteur 4', speaker_id: 'y' },
-        { start: 3730, end: 3735, text: "D'accord pour moi.", speaker: 'Locuteur 3', speaker_id: 'x' },
-      ],
-      diarization_overlaps: [{ start: 3726.5, end: 3727 }, { start: 3731, end: 3732.5 }],
+      speakers: [{ id: 'p', label: 'Locuteur 1' }, { id: 'q', label: 'Locuteur 2' }],
+      segments: clerkCase.segments.map(segment => ({ ...segment, speaker_id: segment.speaker.endsWith('1') ? 'p' : 'q' })),
+      diarization_overlaps: clerkCase.overlaps,
     };
   `, context);
-  // Meme compte rendu que _diarized_transcript cote serveur.
-  assert.equal(vm.runInContext('editedTranscript()', context),
-    "LOCUTEUR 3 (1:02:05) : Tu avais eu combien...\n\n"
-    + "LOCUTEUR 4 (1:02:07) : J'avais eu 20.\n\n"
-    + "LOCUTEUR 3 (1:02:10) : D'accord pour moi. (propos simultanés)");
+  assert.equal(vm.runInContext('editedTranscript()', context), clerk.expected);
   console.log('Tests du lecteur, des locuteurs et du suivi réussis.');
 }
 
