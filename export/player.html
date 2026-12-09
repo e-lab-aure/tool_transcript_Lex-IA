@@ -98,6 +98,13 @@
 
   function say(message) { status.textContent = message; }
 
+  // Page faite pour les navigateurs a jour (Safari 15.4, Chrome 97, Firefox 104 ou plus recents) :
+  // un navigateur plus ancien l'annonce au lieu d'echouer en silence.
+  if (typeof clerkTranscript !== "function" || !Array.prototype.findLastIndex) {
+    say("Ce navigateur est trop ancien pour cette page. Mettez-le à jour, puis rouvrez le fichier.");
+    throw new Error("Navigateur trop ancien");
+  }
+
   // Les corrections sont gardees par segment dans le navigateur, pour ce document seulement.
   function loadEdits() {
     try { return JSON.parse(localStorage.getItem(storageKey) || "{}"); } catch { return {}; }

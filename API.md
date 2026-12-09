@@ -408,12 +408,13 @@ and then send the previous response's `next` value as the cursor.
 
 ### 7. `GET /download-audio/<job_id>` - Download processed audio
 
-Returns the processed audio as an MP3 file (only available when
-`audio_available: true` in the job status).
+Returns the audio of the result as a lossless mono FLAC file at the source
+sample rate (only available when `audio_available: true` in the job status).
+It is the only audio kept for a job; the web page also plays it from this URL.
 
 #### Response `200 OK`
-- Content-Type: `audio/mpeg`
-- Content-Disposition: `attachment; filename="<title>.mp3"`
+- Content-Type: `audio/flac`
+- Content-Disposition: `attachment; filename="<title>.flac"`
 
 ---
 
@@ -518,7 +519,7 @@ and `429` if the queue is full.
 Poll the new job as usual. Its `kind` is `rediarization`, and its `segments`
 share the exact timings and order of the original result. Apply only the new
 `speaker_id` and `speaker` fields when an editor already holds corrected text.
-Fetch speaker clips using the new ID and the playback MP3 using the original ID.
+Fetch speaker clips using the new ID and the playback audio using the original ID.
 
 ### 13. `GET /voice-signatures/<job_id>` - Fetch temporary speaker vectors
 
@@ -562,8 +563,9 @@ heard within 0.2 s. The archive follows the LJSpeech layout: `wavs/` (mono WAV,
 (`id|text|text`, text from the transcription), `reference.wav` and
 `reference.txt` (the passage closest to 10 s), and `LISEZMOI.txt`.
 
-Available while `voice_samples_available` is true: transcriptions with voice
-detection keep the original-rate audio and the timed words for 24 hours.
+Available while `voice_samples_available` is true: every transcription keeps the
+original-rate audio and the timed words for 24 hours, and a later voice detection
+(`/rediarize`) makes the samples available for a result transcribed without it.
 Returns `404` when unavailable or when no passage is long enough, `400` for an
 unknown speaker ID.
 

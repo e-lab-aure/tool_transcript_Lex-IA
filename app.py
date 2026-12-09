@@ -148,7 +148,6 @@ SUPPORTED_LANGUAGES = {
 # Store des jobs
 # ---------------------------------------------------------------------------
 jobs: dict          = {}
-_audio_files: dict  = {}  # job_id -> chemin MP3 persistant
 _speaker_clips: dict = {}  # job_id -> {speaker_id: chemin MP3 extrait}
 _speaker_vectors: dict = {}  # job_id -> empreintes temporaires, non incluses dans les exports
 _video_files: dict  = {}  # job_id -> chemin de la video telechargee
@@ -187,7 +186,7 @@ def _purge_jobs() -> None:
     with jobs_lock:
         expired = [job_id for job_id, end in finished_at.items() if now - end >= JOB_TTL]
         for job_id in expired:
-            for store in (jobs, finished_at, _audio_files, _speaker_clips, _speaker_vectors, _video_files):
+            for store in (jobs, finished_at, _speaker_clips, _speaker_vectors, _video_files):
                 store.pop(job_id, None)
         known = set(jobs)
     for job_id in expired:
@@ -219,8 +218,11 @@ def _save_result(job_id: str) -> None:
     """Garde un resultat termine sur le disque : un redemarrage du serveur ne le perd pas avant son expiration."""
     with jobs_lock:
         job = {key: value for key, value in jobs[job_id].items() if key not in ("logs", "log_count")}
-        files = {"audio": _audio_files.get(job_id), "video": _video_files.get(job_id),
-                 "clips": _speaker_clips.get(job_id, {}), "vectors": _speaker_vectors.get(job_id, {})}
+        video = _video_files.get(job_id)
+        # Noms de fichiers seulement : au redemarrage, ils sont cherches dans le dossier du resultat.
+        files = {"video": video.name if video else None,
+                 "clips": {speaker: Path(clip).name for speaker, clip in _speaker_clips.get(job_id, {}).items()},
+                 "vectors": _speaker_vectors.get(job_id, {})}
     try:
         (_job_directory(job_id) / RESULT_FILE).write_text(
             json.dumps({"job": job, "files": files}, ensure_ascii=False, default=str), encoding="utf-8")
@@ -232,30 +234,33 @@ def _restore_results() -> int:
     """Recharge au demarrage les resultats sauvegardes qui n'ont pas encore expire."""
     restored = 0
     for path in JOB_ROOT.glob(f"*/{RESULT_FILE}"):
+        directory = path.parent
         try:
-            job_id = str(uuid.UUID(path.parent.name))
+            job_id = str(uuid.UUID(directory.name))
             saved = json.loads(path.read_text(encoding="utf-8"))
+            job, files = saved["job"], saved["files"]
+            # Un chemin enregistre n'est jamais suivi : seul son nom compte, dans le dossier du resultat.
+            video = directory / Path(files["video"]).name if files["video"] else None
+            clips = {speaker: directory / Path(clip).name for speaker, clip in files["clips"].items()}
+            vectors = files["vectors"]
+            job.update(logs=deque(maxlen=MAX_LOGS), log_count=0)
             ended = path.stat().st_mtime
-        except (OSError, ValueError):
-            app.logger.warning("Resultat illisible ignore : %s", path.parent.name)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            app.logger.warning("Resultat illisible ignore : %s", directory.name)
             continue
         if time.time() - ended >= JOB_TTL:
             continue
-        job, files = saved["job"], saved["files"]
-        job.update(logs=deque(maxlen=MAX_LOGS), log_count=0)
+        job["audio_available"] = (directory / VOICE_FILE).is_file()
         if job.get("rediarize_available"):
-            job["rediarize_available"] = (path.parent / "source.wav").is_file()
+            job["rediarize_available"] = job["audio_available"]
         if job.get("voice_samples_available"):
-            job["voice_samples_available"] = _voice_samples_ready(path.parent)
+            job["voice_samples_available"] = _voice_samples_ready(directory)
         with jobs_lock:
             jobs[job_id], finished_at[job_id] = job, ended
-            for store, key in ((_audio_files, "audio"), (_video_files, "video")):
-                if files[key] and os.path.isfile(files[key]):
-                    store[job_id] = Path(files[key])
-            job["audio_available"] = job_id in _audio_files
-            _speaker_clips[job_id] = {speaker: clip for speaker, clip in files["clips"].items()
-                                      if os.path.isfile(clip)}
-            _speaker_vectors[job_id] = files["vectors"]
+            if video is not None and video.is_file():
+                _video_files[job_id] = video
+            _speaker_clips[job_id] = {speaker: str(clip) for speaker, clip in clips.items() if clip.is_file()}
+            _speaker_vectors[job_id] = vectors
         restored += 1
     return restored
 
@@ -1006,22 +1011,6 @@ def _transcribe_and_diarize(wav_path, raw_wav, language, diarize, speaker_option
             detected_lang, ASR_LABEL + " + Diarisation")
 
 
-def _save_job_audio(job_id: str, wav_path: str) -> None:
-    mp3_path = _job_directory(job_id) / "audio.mp3"
-    try:
-        subprocess.run(
-            [FFMPEG_BIN, "-nostdin", "-hide_banner", "-loglevel", "error",
-             "-y", "-i", wav_path, "-b:a", "128k", mp3_path],
-            capture_output=True, check=True, timeout=MEDIA_TIMEOUT,
-        )
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        app.logger.warning("Encodage MP3 impossible pour le job %s", job_id)
-        log(job_id, "Téléchargement MP3 indisponible.", "info")
-    else:
-        _audio_files[job_id] = mp3_path
-        jobs[job_id]["audio_available"] = True
-
-
 def _transcribe_source(job_id, src, tmpdir, language, preprocess, diarize, test_mode, speaker_options,
                        clip_start=0, clip_end=None):
     job = jobs[job_id]
@@ -1048,12 +1037,14 @@ def _transcribe_source(job_id, src, tmpdir, language, preprocess, diarize, test_
         wav_path = os.path.join(tmpdir, "processed.wav")
         shutil.copyfile(raw_wav, wav_path)
         preprocess_audio(wav_path, job_id)
-    if diarize:
-        # Copie a la frequence d'origine : les echantillons de voix ne doivent pas etre degrades a 16 kHz.
-        try:
-            convert_to_wav(src, _job_directory(job_id) / VOICE_FILE, limit, start=clip_start, sample_rate=None)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            app.logger.warning("Audio d'origine non conserve pour le job %s", job_id)
+    # Seul audio garde pour le resultat, a la frequence d'origine : ecoute, telechargement, page d'ecoute,
+    # relance de la detection des voix et echantillons de voix en sont tires a la demande.
+    voice_file = _job_directory(job_id) / VOICE_FILE
+    try:
+        convert_to_wav(src, voice_file, limit, start=clip_start, sample_rate=None)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        app.logger.warning("Audio d'origine non conserve pour le job %s", job_id)
+        log(job_id, "L’audio ne pourra pas être réécouté ni téléchargé.", "info")
 
     job["status"] = "waiting_gpu"
     with gpu_lock:
@@ -1063,14 +1054,8 @@ def _transcribe_source(job_id, src, tmpdir, language, preprocess, diarize, test_
     job["voice_samples_available"] = _voice_samples_ready(_job_directory(job_id)) and job["diarized"]
     if job["speakers"]:
         _save_speaker_clips(job_id, job["speakers"], raw_wav)
-    _save_job_audio(job_id, wav_path)
-    if job["segments"]:
-        try:
-            os.replace(raw_wav, _job_directory(job_id) / "source.wav")
-        except OSError:
-            app.logger.exception("Audio de relance indisponible pour le job %s", job_id)
-        else:
-            job["rediarize_available"] = True
+    job["audio_available"] = voice_file.is_file()
+    job["rediarize_available"] = job["audio_available"] and bool(job["segments"])
     _finish_job(job_id, transcript, detected_lang, model_used)
 
 
@@ -1131,8 +1116,9 @@ def run_rediarization(job_id, source, original_segments, speaker_options):
         speakers = _build_speaker_meta(segments, turns, diarization["diarization_overlaps"])
         _save_speaker_clips(job_id, speakers, source)
         transcript = _diarized_transcript(segments, diarization["diarization_overlaps"])
-        job.update(segments=segments, speakers=speakers, diarized=True, transcript=transcript,
-                   status="done", **diarization)
+        job.update(segments=segments, speakers=speakers, diarized=True, transcript=transcript, status="done",
+                   voice_samples_available=_voice_samples_ready(_job_directory(job["source_job_id"])),
+                   **diarization)
     finally:
         source.unlink(missing_ok=True)
 
@@ -1392,12 +1378,11 @@ def _start_job(target, args, *, slots, job=None, upload=None, source_audio=None)
             upload.save(source)
             args = (source, *args)
         elif source_audio is not None:
+            if not source_audio.is_file():
+                raise FileNotFoundError(source_audio)
+            # Copie 16 kHz propre au travail : il continue meme si le resultat d'origine expire dans la file.
             source = directory / "source.wav"
-            # Le travail peut continuer même si le résultat d'origine expire dans la file.
-            try:
-                os.link(source_audio, source)
-            except OSError:
-                shutil.copyfile(source_audio, source)
+            convert_to_wav(source_audio, source, MAX_AUDIO_SECONDS + 1)
             args = (source, *args)
         _submit_job(job_id, job or _new_job(), target, args, slots)
     except FileNotFoundError:
@@ -1467,7 +1452,7 @@ def rediarize(job_id):
                    language=source_job["language"], model_used=source_job["model_used"],
                    source_range=source_job["source_range"])
     return _start_job(run_rediarization, (segments, speaker_options), slots=transcription_slots,
-                      job=job, source_audio=_job_directory(job_id) / "source.wav")
+                      job=job, source_audio=_job_directory(job_id) / VOICE_FILE)
 
 
 @app.route("/review-voices/<job_id>", methods=["POST"])
@@ -1496,7 +1481,7 @@ def start_voice_review(job_id):
         if not set(confirmed).issubset(speaker["id"] for speaker in analysis["speakers"]):
             return jsonify({"error": "Un extrait confirmé ne correspond plus à cette détection."}), 400
     return _start_job(run_voice_review, (analysis, set(confirmed)), slots=transcription_slots,
-                      job=_new_job(kind="voice_review"), source_audio=_job_directory(job_id) / "source.wav")
+                      job=_new_job(kind="voice_review"), source_audio=_job_directory(job_id) / VOICE_FILE)
 
 
 @app.route("/status/<job_id>")
@@ -1548,14 +1533,16 @@ def test_diarize():
         gpu_lock.release()
 
 
-@app.route("/download-audio/<job_id>")
+@app.route("/download-audio/<uuid:job_id>")
 def download_audio(job_id):
-    path = _audio_files.get(job_id)
-    if not path or not os.path.isfile(path):
+    """Audio du resultat en FLAC, sans perte : le lecteur de la page l'ecoute, le bouton l'enregistre."""
+    job_id = str(job_id)
+    job = jobs.get(job_id)
+    path = _job_directory(job_id) / VOICE_FILE
+    if job is None or not job["audio_available"] or not path.is_file():
         return jsonify({"error": "Fichier audio non disponible"}), 404
-    title = (jobs.get(job_id) or {}).get("title") or "audio"
-    safe  = "".join(c if c.isalnum() or c in "- _" else "_" for c in title)
-    return send_file(path, as_attachment=True, download_name=f"{safe}.mp3", mimetype="audio/mpeg")
+    safe  = "".join(c if c.isalnum() or c in "- _" else "_" for c in job.get("title") or "audio")
+    return send_file(path, as_attachment=True, download_name=f"{safe}.flac", mimetype="audio/flac")
 
 
 @app.route("/download-video", methods=["POST"])
@@ -1640,8 +1627,7 @@ def voice_samples(job_id):
         raw_turns = analysis["diarization_raw_turns"] or turns
         title = analysis["title"]
     if not _voice_samples_ready(directory):
-        return jsonify(error="Échantillons indisponibles : ils sont gardés 24 heures pour les transcriptions "
-                             "avec détection des voix."), 404
+        return jsonify(error="Échantillons indisponibles : ils sont gardés 24 heures après la transcription."), 404
     try:
         words = [SimpleNamespace(start=start, end=end, word=word)
                  for start, end, word in json.loads((directory / WORDS_FILE).read_text(encoding="utf-8"))]
@@ -1718,13 +1704,12 @@ def _attach_player_words(directory: Path, segments: list[dict]) -> None:
 
 def _player_audio(directory: Path) -> bytes:
     """
-    Audio de la page exportee, depuis la meilleure source gardee pour ce resultat : AAC mono 32 kbit/s
+    Audio de la page exportee, tire de voice.flac : AAC mono 32 kbit/s
     en M4A, deux fois plus leger que le MP3 a qualite de voix egale et lu par tous les navigateurs
     (Safari lit mal l'Opus depuis un Blob). Le M4A passe par un fichier : son index s'ecrit a la fin.
     """
-    source = next((directory / name for name in (VOICE_FILE, "source.wav", "audio.mp3")
-                   if (directory / name).is_file()), None)
-    if source is None:
+    source = directory / VOICE_FILE
+    if not source.is_file():
         raise FileNotFoundError(directory)
     with tempfile.TemporaryDirectory(dir=directory) as tmpdir:
         target = Path(tmpdir) / "player.m4a"

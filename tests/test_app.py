@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
+import soundfile as sf
 from pyannote.core import Annotation, Segment
 
 import app
@@ -149,7 +150,7 @@ class AppTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.object(app, "JOB_ROOT", Path(root)):
             directory = app._job_directory(job_id)
             directory.mkdir()
-            (directory / "source.wav").write_bytes(sample_wav(2))
+            sf.write(directory / app.VOICE_FILE, np.zeros(16000 * 2, dtype="int16"), 16000)
             (directory / app.WORDS_FILE).write_text(json.dumps(
                 [[0.0, 0.4, " Bonjour"], [0.5, 0.9, " Alice."], [1.0, 1.2, " Ouais."], [1.3, 1.9, " Salut."]]),
                 encoding="utf-8")
@@ -194,7 +195,6 @@ class AppTests(unittest.TestCase):
 
     def test_voice_samples_archive_is_ljspeech_at_original_rate(self):
         import zipfile
-        import soundfile as sf
 
         job_id = "00000000-0000-4000-8000-000000000001"
         with tempfile.TemporaryDirectory() as root, patch.object(app, "JOB_ROOT", Path(root)):
@@ -233,16 +233,28 @@ class AppTests(unittest.TestCase):
                 }).json["job_id"]
                 app.transcription_queue.join()
                 before = self.client.get(f"/status/{job_id}").json
-                for store in (app.jobs, app.finished_at, app._audio_files, app._speaker_clips):
+                # Sans detection des voix aussi, seul voice.flac est garde, et il suffit a tout.
+                self.assertTrue(before["audio_available"] and before["rediarize_available"])
+                self.assertEqual(sorted(path.name for path in (Path(root) / job_id).iterdir()),
+                                 [app.RESULT_FILE, app.VOICE_FILE, app.WORDS_FILE])
+                for store in (app.jobs, app.finished_at, app._speaker_clips):
                     store.pop(job_id, None)
                 self.assertEqual(self.client.get(f"/status/{job_id}").status_code, 404)
+                # Un chemin modifie dans le resultat enregistre ne fait pas sortir de son dossier.
+                outside = Path(root) / "ailleurs.mp3"
+                outside.write_bytes(b"x")
+                result_file = Path(root) / job_id / app.RESULT_FILE
+                saved = json.loads(result_file.read_text(encoding="utf-8"))
+                saved["files"]["clips"] = {"X": str(outside)}
+                result_file.write_text(json.dumps(saved), encoding="utf-8")
 
                 self.assertEqual(app._restore_results(), 1)
                 after = self.client.get(f"/status/{job_id}").json
                 self.assertEqual((after["status"], after["transcript"]), ("done", "Conservé."))
-                self.assertEqual(after["audio_available"], before["audio_available"])
-                self.assertEqual(self.client.get(f"/download-audio/{job_id}").status_code,
-                                 200 if before["audio_available"] else 404)
+                self.assertTrue(after["audio_available"] and after["rediarize_available"])
+                self.assertEqual(app._speaker_clips[job_id], {})
+                with self.client.get(f"/download-audio/{job_id}") as audio:
+                    self.assertEqual((audio.status_code, audio.mimetype), (200, "audio/flac"))
                 with patch.object(app, "JOB_TTL", 0):
                     app._purge_jobs()
 
@@ -416,6 +428,14 @@ class AppTests(unittest.TestCase):
         self.assertEqual(app._diarized_transcript(segments),
                          "LOCUTEUR 1 (00:00) : Je pense que oui. Et toi alors ?\n\n"
                          "LOCUTEUR 2 (00:05) : Moi je suis d'accord. Bien.")
+
+    def test_page_loads_the_shared_clerk_script(self):
+        with self.client.get("/") as page:
+            self.assertIn('<script src="/clerk.js"></script>', page.get_data(as_text=True))
+        script = self.client.get("/clerk.js")
+        self.assertEqual(script.status_code, 200)
+        self.assertIn("function clerkTranscript", script.get_data(as_text=True))
+        script.close()
 
     def test_clerk_transcript_matches_the_shared_reference(self):
         # Meme fichier que tests/test_editor.cjs : le serveur et clerk.js produisent le meme texte.

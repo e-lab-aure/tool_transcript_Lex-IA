@@ -4,7 +4,6 @@ __pycache__/
 *.pyo
 .env
 *.tmp
-1.0.0
 .claude/
 logs/
 tray_config.json

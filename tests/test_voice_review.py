@@ -52,7 +52,7 @@ class VoiceReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             directory = Path(root) / source_id
             directory.mkdir()
-            audio = directory / "source.wav"
+            audio = directory / app.VOICE_FILE
             recording(audio, 44, [(0, 7), (12, 15), (34, 40)], uncertain=[(41, 44)])
             with (patch.object(app, "JOB_ROOT", Path(root)),
                   patch.object(app, "jobs", {source_id: source, analysis_id: analysis}),
