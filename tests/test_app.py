@@ -1,0 +1,536 @@
+import io
+import json
+import re
+import subprocess
+import tempfile
+import threading
+import unittest
+import wave
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+import soundfile as sf
+from pyannote.core import Annotation, Segment
+
+import app
+
+
+def word(start, end, text):
+    return SimpleNamespace(start=start, end=end, word=" " + text)
+
+
+def sample_wav(seconds=1):
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(b"\0\0" * 16000 * seconds)
+    return output.getvalue()
+
+
+class AppTests(unittest.TestCase):
+    def setUp(self):
+        self.client = app.app.test_client()
+
+    def test_health_reports_installed_ytdlp_version(self):
+        health = self.client.get("/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json["ytdlp_version"], version("yt-dlp"))
+
+        with patch.object(app, "version", side_effect=PackageNotFoundError("yt-dlp")):
+            health = self.client.get("/health")
+        self.assertEqual(health.json["status"], "ok")
+        self.assertIsNone(health.json["ytdlp_version"])
+
+    def test_startup_ytdlp_update_uses_local_python_and_handles_timeout(self):
+        with (patch.dict(app.os.environ, {"LEXIA_SKIP_YTDLP_UPDATE": "0"}),
+              patch.object(app.sys, "base_prefix", "base-python"),
+              patch.object(app.subprocess, "run", side_effect=subprocess.TimeoutExpired("pip", 60)) as run,
+              patch.object(app.app.logger, "warning") as warning):
+            app._update_ytdlp()
+
+        command = run.call_args.args[0]
+        self.assertEqual(command[:4], [app.sys.executable, "-m", "pip", "install"])
+        self.assertIn("--upgrade", command)
+        self.assertIn("yt-dlp[default,deno]", command)
+        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+        warning.assert_called_once()
+        self.assertEqual(self.client.get("/health").json["ytdlp_version"], version("yt-dlp"))
+
+    def test_startup_ytdlp_update_respects_opt_out(self):
+        with (patch.dict(app.os.environ, {"LEXIA_SKIP_YTDLP_UPDATE": "1"}),
+              patch.object(app.subprocess, "run") as run):
+            app._update_ytdlp()
+        run.assert_not_called()
+
+    def test_invalid_options_return_json_400(self):
+        for payload in ([], {"url": None}, {"url": "https://example.org", "test_mode": "abc"},
+                        {"url": "https://example.org", "diarize": "false"},
+                        {"url": "https://example.org", "diarize": True, "min_speakers": 3,
+                         "max_speakers": 2},
+                        {"url": "https://example.org", "clip_start": 12, "clip_end": 12},
+                        {"url": "https://example.org", "clip_start": 360000},
+                        {"url": "https://example.org", "clip_end": 14401}):
+            with self.subTest(payload=payload):
+                response = self.client.post("/transcribe", json=payload)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.json)
+        response = self.client.post("/download-video", json=["invalide"])
+        self.assertEqual(response.status_code, 400)
+
+    def test_speaker_options_reach_url_job(self):
+        with patch.object(app, "_start_job", return_value=("", 200)) as submit:
+            response = self.client.post("/transcribe", json={
+                "url": "https://example.org/audio", "diarize": True, "max_speakers": 3,
+                "clip_start": 60, "clip_end": 120,
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(submit.call_args.args[1][1]["speaker_options"], {"max_speakers": 3})
+        self.assertEqual(submit.call_args.args[1][1]["clip_start"], 60)
+        self.assertEqual(submit.call_args.args[1][1]["clip_end"], 120)
+
+    def test_excerpt_is_trimmed_with_voice_detection_off_by_default(self):
+        with tempfile.TemporaryDirectory() as root:
+            with (patch.object(app, "JOB_ROOT", Path(root)),
+                  patch.object(app, "_transcribe_words", return_value=[word(0.0, 1.9, "Extrait.")]),
+                  patch.object(app, "diarize_audio") as diarize):
+                response = self.client.post("/transcribe-file", data={
+                    "file": (io.BytesIO(sample_wav(5)), "extrait.wav"), "language": "fr",
+                    "preprocess": "false", "clip_start": "1", "clip_end": "3",
+                })
+                self.assertEqual(response.status_code, 200)
+                job_id = response.json["job_id"]
+                app.transcription_queue.join()
+                status = self.client.get(f"/status/{job_id}").json
+                self.assertEqual(status["status"], "done")
+                self.assertEqual(status["source_range"], {"start": 1, "end": 3})
+                self.assertEqual(status["duration_secs"], 2)
+                self.assertEqual(status["segments"][0]["start"], 0)
+                self.assertEqual((status["language"], status["model_used"]), ("fr", "Cohere Transcribe 2"))
+                self.assertEqual(self.client.get(f"/voice-signatures/{job_id}").status_code, 404)
+                diarize.assert_not_called()
+                with patch.object(app, "JOB_TTL", 0):
+                    app._purge_jobs()
+
+    def test_sentence_cut_after_a_function_word_is_marked_interrupted(self):
+        words = [word(i, i + 0.5, token) for i, token in enumerate(
+            "j'ai mis par. Tu sais, c'est. Je viens avec. Du LA. Je te cache pas qu’. Fini.".split())]
+        app._mark_interruptions(words)
+        self.assertEqual("".join(w.word for w in words).strip(),
+                         "j'ai mis par... Tu sais, c'est... Je viens avec. Du LA. Je te cache pas qu’... Fini.")
+
+    def test_words_that_can_end_a_sentence_are_judged_by_the_word_before(self):
+        complete = ("J'en ai parlé avec elle. C'est elle. Coupe le son. J'ai pas de sous. Ce sont les leurs. "
+                    "Dis donc. Il entre. Elle.")
+        cut = "Et elle. C'est son. Il y en a entre. Et donc. J'ai pensé à leurs."
+        words = [word(i, i + 0.5, token) for i, token in enumerate(f"{complete} {cut}".split())]
+        app._mark_interruptions(words)
+        self.assertEqual("".join(w.word for w in words).strip(),
+                         complete + " Et elle... C'est son... Il y en a entre... Et donc... J'ai pensé à leurs...")
+
+    def test_automatic_language_marks_interruptions_only_on_french(self):
+        def tokens(text):
+            return [word(i, i + 0.5, token) for i, token in enumerate(text.split())]
+
+        self.assertTrue(app._looks_french(tokens("Je pense que c'est le bon moment pour la.")))
+        self.assertFalse(app._looks_french(tokens("I think that is the right time. Tell me. Come on.")))
+        self.assertFalse(app._looks_french(tokens("Tell me. Come on.")))
+
+    def test_page_offers_exactly_the_supported_languages(self):
+        page = Path(app.__file__).with_name("static").joinpath("index.html").read_text(encoding="utf-8")
+        select = page.split('<select id="lang-select">', 1)[1].split("</select>", 1)[0]
+        self.assertEqual(set(re.findall(r'value="(\w+)"', select)), set(app.SUPPORTED_LANGUAGES))
+
+    def test_player_page_embeds_audio_words_and_safe_text(self):
+        import base64
+
+        job_id = "00000000-0000-4000-8000-000000000002"
+        with tempfile.TemporaryDirectory() as root, patch.object(app, "JOB_ROOT", Path(root)):
+            directory = app._job_directory(job_id)
+            directory.mkdir()
+            sf.write(directory / app.VOICE_FILE, np.zeros(16000 * 2, dtype="int16"), 16000)
+            (directory / app.WORDS_FILE).write_text(json.dumps(
+                [[0.0, 0.4, " Bonjour"], [0.5, 0.9, " Alice."], [1.0, 1.2, " Ouais."], [1.3, 1.9, " Salut."]]),
+                encoding="utf-8")
+            job = app._new_job("Réunion </script>")
+            job.update(status="done", duration_secs=2)
+            app.jobs[job_id] = job
+            segments = [
+                {"start": 0.0, "end": 0.9, "text": "Bonjour Alice.", "speaker": "Alice"},
+                {"start": 1.3, "end": 1.9, "text": "Salut </script><b>.", "speaker": "Bob", "simultaneous": True},
+            ]
+            try:
+                self.assertEqual(self.client.post(f"/export-player/{job_id}", json={"segments": "x"}).status_code, 400)
+                response = self.client.post(f"/export-player/{job_id}", json={"segments": segments})
+                self.assertEqual(response.status_code, 200)
+                page = response.data.decode("utf-8")
+                response.close()
+            finally:
+                app.jobs.pop(job_id, None)
+        self.assertEqual(page.count("</script>"), 4)  # seulement les quatre balises de la page
+        self.assertIn("function clerkTranscript", page)  # meme compte rendu que LEX-IA
+        self.assertIn("<title>Réunion &lt;/script&gt;</title>", page)
+        data = json.loads(page.split('id="lexia-data">', 1)[1].split("</script>", 1)[0])
+        self.assertEqual(data["segments"][0]["words"], [[0.0, 0.4, "Bonjour"], [0.5, 0.9, "Alice."]])
+        self.assertNotIn("words", data["segments"][1])  # texte modifie : le passage entier reste cliquable
+        self.assertEqual(data["segments"][1]["text"], "Salut </script><b>.")
+        audio = base64.b64decode(page.split('id="lexia-audio">', 1)[1].split("</script>", 1)[0])
+        self.assertEqual(audio[4:8], b"ftyp")  # M4A, lu par tous les navigateurs
+
+    def test_voice_clips_keep_only_solo_sentences_of_the_voice(self):
+        tokens = ("Bonjour je suis Alice et je parle seule. Ici Bob coupe. "
+                  "Puis je reprends une phrase assez longue. Court.").split()
+        words = [word(i * 0.5, i * 0.5 + 0.4, token) for i, token in enumerate(tokens)]
+        turns = [{"start": 0, "end": 4.5, "speaker": "A"}, {"start": 4.5, "end": 6, "speaker": "B"},
+                 {"start": 6, "end": 30, "speaker": "A"}]
+        # Bob parle aussi brievement par-dessus "phrase" : ce passage est exclu, chevauchement compris.
+        raw = turns + [{"start": 8.0, "end": 8.4, "speaker": "B"}]
+        clips = app._voice_clips(words, turns, raw, {"A"})
+        # Apres Bob, il ne reste que "reprends une" loin de toute autre voix : moins de 2 s, donc ecarte.
+        self.assertEqual([text for _, _, text in clips], ["Bonjour je suis Alice et je parle seule."])
+        self.assertEqual([text for _, _, text in app._voice_clips(words, turns, raw, {"A", "B"})][1],
+                         "Ici Bob coupe. Puis je reprends une phrase assez longue.")
+
+    def test_voice_samples_archive_is_ljspeech_at_original_rate(self):
+        import zipfile
+
+        job_id = "00000000-0000-4000-8000-000000000001"
+        with tempfile.TemporaryDirectory() as root, patch.object(app, "JOB_ROOT", Path(root)):
+            directory = app._job_directory(job_id)
+            directory.mkdir()
+            sf.write(directory / app.VOICE_FILE, np.zeros(44100 * 20, dtype="int16"), 44100)
+            tokens = "Voici une première phrase. Et une seconde phrase plus longue.".split()
+            (directory / app.WORDS_FILE).write_text(app.json.dumps(
+                [[i * 0.6, i * 0.6 + 0.5, " " + token] for i, token in enumerate(tokens)]), encoding="utf-8")
+            job = app._new_job("Réunion")
+            job.update(status="done", diarized=True, speakers=[{"id": "A", "label": "Locuteur 1"}],
+                       diarization_turns=[{"start": 0, "end": 20, "speaker": "A"}],
+                       diarization_raw_turns=[{"start": 0, "end": 20, "speaker": "A"}])
+            app.jobs[job_id] = job
+            try:
+                self.assertEqual(self.client.get(f"/voice-samples/{job_id}?voices=Z").status_code, 400)
+                response = self.client.get(f"/voice-samples/{job_id}?voices=A&name=Élise/../x")
+                self.assertEqual(response.status_code, 200)
+                archive = zipfile.ZipFile(io.BytesIO(response.data))
+                names = sorted(archive.namelist())
+                self.assertTrue(all(name.startswith("Élise_x/") for name in names))
+                self.assertIn("Élise_x/wavs/Élise_x_0002.wav", names)
+                self.assertEqual(archive.read("Élise_x/metadata.csv").decode().splitlines()[0],
+                                 "Élise_x_0001|Voici une première phrase.|Voici une première phrase.")
+                self.assertEqual(sf.info(io.BytesIO(archive.read("Élise_x/reference.wav"))).samplerate, 44100)
+                response.close()
+            finally:
+                app.jobs.pop(job_id, None)
+
+    def test_finished_job_survives_a_server_restart(self):
+        with tempfile.TemporaryDirectory() as root:
+            with (patch.object(app, "JOB_ROOT", Path(root)),
+                  patch.object(app, "_transcribe_words", return_value=[word(0.0, 1.9, "Conservé.")])):
+                job_id = self.client.post("/transcribe-file", data={
+                    "file": (io.BytesIO(sample_wav(2)), "court.wav"), "language": "fr", "preprocess": "false",
+                }).json["job_id"]
+                app.transcription_queue.join()
+                before = self.client.get(f"/status/{job_id}").json
+                # Sans detection des voix aussi, seul voice.flac est garde, et il suffit a tout.
+                self.assertTrue(before["audio_available"] and before["rediarize_available"])
+                self.assertEqual(sorted(path.name for path in (Path(root) / job_id).iterdir()),
+                                 [app.RESULT_FILE, app.VOICE_FILE, app.WORDS_FILE])
+                for store in (app.jobs, app.finished_at, app._speaker_clips):
+                    store.pop(job_id, None)
+                self.assertEqual(self.client.get(f"/status/{job_id}").status_code, 404)
+                # Un chemin modifie dans le resultat enregistre ne fait pas sortir de son dossier.
+                outside = Path(root) / "ailleurs.mp3"
+                outside.write_bytes(b"x")
+                result_file = Path(root) / job_id / app.RESULT_FILE
+                saved = json.loads(result_file.read_text(encoding="utf-8"))
+                saved["files"]["clips"] = {"X": str(outside)}
+                result_file.write_text(json.dumps(saved), encoding="utf-8")
+
+                self.assertEqual(app._restore_results(), 1)
+                after = self.client.get(f"/status/{job_id}").json
+                self.assertEqual((after["status"], after["transcript"]), ("done", "Conservé."))
+                self.assertTrue(after["audio_available"] and after["rediarize_available"])
+                self.assertEqual(app._speaker_clips[job_id], {})
+                with self.client.get(f"/download-audio/{job_id}") as audio:
+                    self.assertEqual((audio.status_code, audio.mimetype), (200, "audio/flac"))
+                with patch.object(app, "JOB_TTL", 0):
+                    app._purge_jobs()
+
+    def test_audio_job_passes_speaker_count_and_expires(self):
+        exclusive = Annotation()
+        exclusive[Segment(0.0, 7.0)] = "SPEAKER_00"
+        raw = exclusive.copy()
+        raw[Segment(0.2, 0.5)] = "SPEAKER_01"
+        output = SimpleNamespace(speaker_diarization=raw, exclusive_speaker_diarization=exclusive,
+                                 speaker_embeddings=np.array([[3, 4], [4, 3]], dtype=float))
+        diarize = Mock(return_value=output)
+        with tempfile.TemporaryDirectory() as root:
+            with (patch.object(app, "JOB_ROOT", Path(root)),
+                  patch.object(app, "_transcribe_words", return_value=[word(0.0, 0.7, "Bonjour.")]),
+                  patch.object(app, "_get_diarization_pipeline", return_value=diarize)):
+                response = self.client.post("/transcribe-file", data={
+                    "file": (io.BytesIO(sample_wav(7)), "essai.wav"), "language": "fr",
+                    "preprocess": "false", "diarize": "true", "num_speakers": "2",
+                })
+                self.assertEqual(response.status_code, 200)
+                job_id = response.json["job_id"]
+                app.transcription_queue.join()
+                status = self.client.get(f"/status/{job_id}").json
+                self.assertEqual(status["status"], "done", status)
+                self.assertEqual(status["segments"][0]["speaker_id"], "SPEAKER_00")
+                self.assertEqual(status["speakers"][0]["excerpt"], "Bonjour.")
+                self.assertEqual(status["speakers"][0]["clip_start"], 0.5)
+                self.assertEqual(diarize.call_args.kwargs, {"num_speakers": 2})
+                self.assertEqual(status["diarization_raw_turns"][1],
+                                 {"start": 0.2, "end": 0.5, "speaker": "SPEAKER_01"})
+                self.assertEqual(status["diarization_overlaps"], [{"start": 0.2, "end": 0.5}])
+                signature = self.client.get(f"/voice-signatures/{job_id}")
+                self.assertEqual(signature.headers["Cache-Control"], "no-store")
+                self.assertEqual(signature.json["model"], app.VOICE_VECTOR_MODEL)
+                self.assertEqual(signature.json["voices"], {"SPEAKER_00": [0.6, 0.8]})
+                self.assertNotIn("voices", status)
+                summary = self.client.get(f"/status/{job_id}?summary=1").json
+                for field in ("transcript", "diarization_turns", "diarization_raw_turns", "diarization_overlaps"):
+                    self.assertNotIn(field, summary)
+                logs = self.client.get(f"/logs/{job_id}?since=0").json
+                self.assertTrue(logs["logs"])
+                self.assertEqual(self.client.get(f"/logs/{job_id}?since={logs['next']}").json["logs"], [])
+                with self.client.get(f"/download-audio/{job_id}") as audio:
+                    self.assertEqual(audio.status_code, 200)
+                with self.client.get(f"/speaker-audio/{job_id}/SPEAKER_00") as clip:
+                    self.assertEqual(clip.status_code, 200)
+                with patch.object(app, "JOB_TTL", 0):
+                    app._purge_jobs()
+                self.assertFalse((Path(root) / job_id).exists())
+                self.assertEqual(self.client.get(f"/status/{job_id}").status_code, 404)
+                self.assertEqual(self.client.get(f"/voice-signatures/{job_id}").status_code, 404)
+
+    def test_voice_detection_failure_preserves_transcript_and_allows_retry(self):
+        with tempfile.TemporaryDirectory() as root:
+            with (patch.object(app, "JOB_ROOT", Path(root)),
+                  patch.object(app, "_transcribe_words", return_value=[word(0.0, 0.7, "Bonjour.")]) as asr,
+                  patch.object(app, "diarize_audio", side_effect=RuntimeError("Modèle indisponible")) as diarize,
+                  patch.object(app.app.logger, "exception")):
+                response = self.client.post("/transcribe-file", data={
+                    "file": (io.BytesIO(sample_wav()), "essai.wav"), "language": "fr",
+                    "preprocess": "false", "diarize": "true",
+                })
+                self.assertEqual(response.status_code, 200)
+                job_id = response.json["job_id"]
+                path = f"/status/{job_id}"
+                app.transcription_queue.join()
+                original = self.client.get(path).json
+                self.assertEqual(original["status"], "done")
+                self.assertEqual(original["transcript"], "Bonjour.")
+                self.assertEqual(original["segments"][0]["end"], 0.7)
+                self.assertFalse(original["diarized"])
+                self.assertIsNone(original["diarization_raw_turns"])
+                self.assertEqual(original["diarization_overlaps"], [])
+                self.assertTrue(original["rediarize_available"])
+                self.assertIn("relancez-la", original["diarization_warning"])
+
+                response = self.client.post(f"/rediarize/{job_id}", json={"num_speakers": 1})
+                self.assertEqual(response.status_code, 200)
+                app.transcription_queue.join()
+                retry = self.client.get(f"/status/{response.json['job_id']}").json
+                self.assertEqual(retry["status"], "error")
+                self.assertIn("réglages avancés", retry["error"])
+                self.assertEqual(self.client.get(path).json, original)
+                asr.assert_called_once()
+                self.assertEqual(diarize.call_count, 2)
+                with patch.object(app, "JOB_TTL", 0):
+                    app._purge_jobs()
+
+    def test_live_dictation_returns_requested_language(self):
+        with (patch.object(app, "_transcribe_words", return_value=[word(0, 0.5, "Bonjour."), word(0.6, 1, "Merci.")]),
+              tempfile.TemporaryDirectory() as root, patch.object(app, "JOB_ROOT", Path(root))):
+            response = self.client.post("/api/transcribe-live", data={
+                "audio": (io.BytesIO(sample_wav()), "essai.wav"), "language": "auto",
+            })
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["transcript"], "Bonjour.\nMerci.")
+        self.assertIsNone(response.json["language"])
+
+    def test_rediarization_reuses_source_after_original_job_expires(self):
+        with tempfile.TemporaryDirectory() as root:
+            with (patch.object(app, "JOB_ROOT", Path(root)),
+                  patch.object(app, "_transcribe_words", return_value=[word(0.0, 0.7, "Bonjour.")]) as asr,
+                  patch.object(app, "diarize_audio") as diarize):
+                def recognize(path, job_id, options):
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(options, {"max_speakers": 1})
+                    turns = [{"start": 0, "end": .7, "speaker": "NOUVELLE_VOIX"}]
+                    return {"diarization_turns": turns, "diarization_raw_turns": turns, "diarization_overlaps": []}
+
+                diarize.side_effect = recognize
+                response = self.client.post("/transcribe-file", data={
+                    "file": (io.BytesIO(sample_wav()), "essai.wav"), "language": "fr",
+                    "preprocess": "false",
+                })
+                source_id = response.json["job_id"]
+                app.transcription_queue.join()
+                source = self.client.get(f"/status/{source_id}").json
+                self.assertTrue(source["rediarize_available"])
+                self.assertEqual(self.client.post(f"/rediarize/{source_id}", json={"max_speakers": 0}).status_code, 400)
+                with app.gpu_lock:
+                    response = self.client.post(f"/rediarize/{source_id}", json={"max_speakers": 1})
+                    self.assertEqual(response.status_code, 200)
+                    variant_id = response.json["job_id"]
+                    app.finished_at[source_id] = 0
+                    app._purge_jobs()
+                    self.assertEqual(self.client.get(f"/status/{source_id}").status_code, 404)
+                app.transcription_queue.join()
+                variant = self.client.get(f"/status/{variant_id}").json
+                self.assertEqual(variant["status"], "done")
+                self.assertEqual(variant["segments"][0]["speaker_id"], "NOUVELLE_VOIX")
+                self.assertEqual(variant["diarization_turns"][0]["speaker"], "NOUVELLE_VOIX")
+                self.assertEqual(variant["diarization_raw_turns"], variant["diarization_turns"])
+                self.assertEqual(variant["diarization_overlaps"], [])
+                self.assertEqual(variant["segments"][0]["text"], "Bonjour.")
+                self.assertEqual(variant["segments"][0]["end"], source["segments"][0]["end"])
+                asr.assert_called_once()
+                diarize.assert_called_once()
+                with self.client.get(f"/speaker-audio/{variant_id}/NOUVELLE_VOIX") as clip:
+                    self.assertEqual(clip.status_code, 200)
+                with patch.object(app, "JOB_TTL", 0):
+                    app._purge_jobs()
+
+    def test_sentences_on_different_sides_of_turn_are_assigned_separately(self):
+        words = [SimpleNamespace(start=0, end=1, word=" Bonjour."),
+                 SimpleNamespace(start=1, end=2, word=" Salut.")]
+        turns = [{"start": 0, "end": 1, "speaker": "A"}, {"start": 1, "end": 2, "speaker": "B"}]
+        segments = app._build_segments(words, turns)
+        self.assertEqual([(s["speaker_id"], s["text"]) for s in segments],
+                         [("A", "Bonjour."), ("B", "Salut.")])
+        self.assertEqual([(s["speaker"], s["text"]) for s in app._build_segments(words)],
+                         [(None, "Bonjour."), (None, "Salut.")])
+
+    def test_speaker_attribution_is_smoothed_into_readable_passages(self):
+        def word(start, text):
+            return SimpleNamespace(start=start, end=start + 0.4, word=" " + text)
+
+        # A parle, un mot bascule a tort vers B, un mot tombe hors des tours, puis B repond.
+        first = [word(0, "Je"), word(0.5, "pense"), word(1, "que"), word(1.5, "oui."), word(2, "Et"),
+                 word(2.5, "toi"), word(3.5, "alors ?")]
+        second = [word(5, "Moi"), word(5.5, "je"), word(6, "suis"), word(6.5, "d'accord.")]
+        later = [word(12, "Bien.")]
+        turns = [{"start": 0, "end": 1, "speaker": "A"}, {"start": 1, "end": 1.4, "speaker": "B"},
+                 {"start": 1.4, "end": 3, "speaker": "A"}, {"start": 5, "end": 7, "speaker": "B"},
+                 {"start": 11.8, "end": 12.4, "speaker": "B"}]
+        segments = app._build_segments(first + second + later, turns)
+        self.assertEqual([(s["speaker_id"], s["text"]) for s in segments], [
+            ("A", "Je pense que oui. Et toi alors ?"),
+            ("B", "Moi je suis d'accord."),
+            ("B", "Bien."),
+        ])
+        self.assertEqual(app._diarized_transcript(segments),
+                         "LOCUTEUR 1 (00:00) : Je pense que oui. Et toi alors ?\n\n"
+                         "LOCUTEUR 2 (00:05) : Moi je suis d'accord. Bien.")
+
+    def test_page_loads_the_shared_clerk_script(self):
+        with self.client.get("/") as page:
+            self.assertIn('<script src="/clerk.js"></script>', page.get_data(as_text=True))
+        script = self.client.get("/clerk.js")
+        self.assertEqual(script.status_code, 200)
+        self.assertIn("function clerkTranscript", script.get_data(as_text=True))
+        script.close()
+
+    def test_clerk_transcript_matches_the_shared_reference(self):
+        # Meme fichier que tests/test_editor.cjs : le serveur et clerk.js produisent le meme texte.
+        # Le premier chevauchement dure moins d'une seconde : il n'est pas signale.
+        case = json.loads(Path(__file__).with_name("fixtures").joinpath("clerk_format.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(app._diarized_transcript(case["segments"], case["overlaps"]), case["expected"])
+
+    def test_voice_changes_inside_a_sentence_only_on_a_capitalized_word(self):
+        def sentence(text):
+            return [word(i, i + 0.9, token) for i, token in enumerate(text.split())]
+
+        turns = [{"start": 0, "end": 3, "speaker": "A"}, {"start": 3, "end": 7, "speaker": "B"},
+                 {"start": 7, "end": 13, "speaker": "A"}]
+        # Reponse sans ponctuation : la majuscule marque la nouvelle prise de parole.
+        segments = app._build_segments(sentence("tu avais combien J'avais eu vingt."), turns[:2])
+        self.assertEqual([(s["speaker_id"], s["text"]) for s in segments],
+                         [("A", "tu avais combien"), ("B", "J'avais eu vingt.")])
+        # A, puis B sur quatre mots en minuscule, puis A : la phrase reste entiere chez A.
+        segments = app._build_segments(sentence("Et puis j'ai telecharge un fichier ou j'ai mis tout ca."), turns)
+        self.assertEqual([(s["speaker_id"], s["text"]) for s in segments],
+                         [("A", "Et puis j'ai telecharge un fichier ou j'ai mis tout ca.")])
+
+    def test_backchannel_sentences_are_dropped_and_turns_rejoined(self):
+        tokens = "J'ai revu ton tableau. Ouais. Hum. Il est clair, oui. D'accord, ok. Bon voilà le reste.".split()
+        words = [word(i, i + 0.9, token) for i, token in enumerate(tokens)]
+        turns = [{"start": 0, "end": 4, "speaker": "A"}, {"start": 4, "end": 6, "speaker": "B"},
+                 {"start": 6, "end": 20, "speaker": "A"}]
+        transcript = app._diarized_transcript(app._build_segments(words, turns))
+        self.assertEqual(transcript, "LOCUTEUR 1 (00:00) : "
+                                     "J'ai revu ton tableau. Il est clair, oui. Bon voilà le reste.")
+        # Apres une question, "Ouais." est une reponse et reste au compte rendu.
+        answer = [word(0, 0.9, "Tu"), word(1, 1.9, "viens ?"), word(2, 2.9, "Ouais."), word(3, 3.9, "Hum.")]
+        self.assertEqual([s["text"] for s in app._build_segments(answer)], ["Tu viens ?", "Ouais."])
+
+    def test_untimed_punctuation_and_words_keep_their_text(self):
+        aligned = {"text": "Ça va ? Oui merci !",
+                   "chunks": [{"text": "Ça", "timestamp": (0.0, 0.2)}, {"text": "va", "timestamp": (0.2, 0.5)},
+                              {"text": "Oui", "timestamp": (1.0, 1.2)}]}
+        words = app._timed_words(aligned, 10, 15)
+        self.assertEqual([(w.start, w.end, w.word) for w in words],
+                         [(10.0, 10.2, " Ça"), (10.2, 10.5, " va ?"), (11.0, 11.2, " Oui merci !")])
+        self.assertEqual([s["text"] for s in app._build_segments(words)], ["Ça va ?", "Oui merci !"])
+        lost = app._timed_words({"text": "Tout le texte.", "chunks": []}, 10, 15)
+        self.assertEqual([(w.start, w.end, w.word) for w in lost], [(10, 15, " Tout le texte.")])
+
+    def test_long_audio_is_cut_at_the_quietest_point(self):
+        rate = app.SAMPLE_RATE
+        audio = np.full(700 * rate, 0.1, dtype=np.float32)
+        audio[297 * rate:298 * rate] = 0
+        bounds = app._window_bounds(audio)
+        self.assertEqual(len(bounds), 4)
+        self.assertTrue(297 * rate <= bounds[1] <= 298 * rate)
+        self.assertEqual((bounds[0], bounds[-1]), (0, len(audio)))
+        self.assertEqual(app._window_bounds(audio[:rate]), [0, rate])
+
+    def test_transcription_queue_is_bounded_and_preserves_order(self):
+        release = threading.Event()
+        started = []
+
+        def run(job_id, url, options):
+            started.append(url)
+            release.wait(5)
+            app.jobs[job_id]["status"] = "done"
+
+        with tempfile.TemporaryDirectory() as root:
+            with (patch.object(app, "JOB_ROOT", Path(root)),
+                  patch.object(app, "jobs", {}), patch.object(app, "finished_at", {}),
+                  patch.object(app, "run_transcription", side_effect=run)):
+                urls = [f"https://example.org/{index}" for index in range(5)]
+                try:
+                    responses = [self.client.post("/transcribe", json={"url": url}) for url in urls]
+                    self.assertEqual([r.status_code for r in responses], [200, 200, 200, 200, 429])
+                    self.assertLessEqual(len(started), 1)
+                finally:
+                    release.set()
+                    app.transcription_queue.join()
+                self.assertEqual(started, urls[:4])
+
+    def test_live_busy_and_upload_limit_have_cors(self):
+        with app.gpu_lock, tempfile.TemporaryDirectory() as root:
+            with patch.object(app, "JOB_ROOT", Path(root)):
+                response = self.client.post("/api/transcribe-live", data={
+                    "audio": (io.BytesIO(sample_wav()), "essai.wav"),
+                })
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), "*")
+        with patch.object(app, "LIVE_UPLOAD_LIMIT", 2048):
+            response = self.client.post("/api/transcribe-live", data={
+                "audio": (io.BytesIO(sample_wav()), "essai.wav"),
+            })
+        self.assertEqual(response.status_code, 413)
+        self.assertTrue(response.is_json)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), "*")
+
+
+if __name__ == "__main__":
+    unittest.main()

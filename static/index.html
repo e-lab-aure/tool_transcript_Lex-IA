@@ -4,601 +4,530 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LEX-IA</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=DM+Mono:wght@300;400&display=swap" rel="stylesheet" />
   <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
-      --bg: #0c0c0e; --surface: #141416; --border: #222226;
-      --accent: #e8ff47; --accent-dim: #b8cc2e;
-      --text: #f0f0ee; --muted: #6b6b72;
-      --error: #ff4f4f; --success: #47ffb0;
-      --canary: #47c8ff;
-      --log-step: #b47fff; --log-model: #47c8ff;
-      --log-segment: #555560; --log-success: #47ffb0;
-      --log-error: #ff4f4f; --log-info: #c8c8c0;
-      --console-h: 200px;
-      --font-display: 'Syne', sans-serif; --font-mono: 'DM Mono', monospace;
+      color-scheme: dark;
+      --bg: #0c0c0e;
+      --surface: #141416;
+      --surface-hover: #232327;
+      --text: #f0f0ee;
+      --muted: #a8a8ae;
+      --border: #222226;
+      --control-border: #686870;
+      --accent: #e8ff47;
+      --accent-hover: #b8cc2e;
+      --accent-soft: #e8ff4714;
+      --accent-border: #e8ff4759;
+      --success: #47ffb0;
+      --danger: #ff4f4f;
+      --radius: 14px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.5;
     }
-    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-display); }
-
-    /* Main scroll area leaves room for the fixed console */
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body {
-      display: flex; flex-direction: column; align-items: center;
-      min-height: 100vh;
-      padding: 48px 24px calc(var(--console-h) + 120px);
-      position: relative; overflow-x: hidden;
+      margin: 0; min-height: 100vh; color: var(--text);
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, #e8ff4712, transparent 60%),
+        radial-gradient(ellipse 40% 30% at 90% 80%, #47c8ff0a, transparent 50%),
+        var(--bg);
     }
-    body::before {
-      content: ''; position: fixed; inset: 0;
-      background-image:
-        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(232,255,71,0.07) 0%, transparent 60%),
-        radial-gradient(ellipse 40% 30% at 90% 80%, rgba(71,200,255,0.04) 0%, transparent 50%);
-      pointer-events: none; z-index: 0;
+    body:has(dialog[open]) { overflow: hidden; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(1.65rem, 4vw, 2.5rem); line-height: 1.15; letter-spacing: -.035em; }
+    h2 { font-size: 1.28rem; line-height: 1.3; }
+    h3 { font-size: 1rem; }
+    a { color: var(--accent); }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    button, .button, summary { cursor: pointer; }
+    button:disabled, select:disabled { opacity: .55; cursor: not-allowed; }
+    button, .button {
+      display: inline-flex; justify-content: center; align-items: center; gap: .35rem;
+      min-height: 42px; padding: .45rem .85rem; text-align: center;
+      border: 1px solid var(--control-border); border-radius: 9px; background: var(--surface);
+      font-weight: 600; text-decoration: none; color: var(--text);
     }
-
-    .wrapper { position: relative; z-index: 1; width: 100%; max-width: 720px; }
-
-    /* ── Fixed console bar ── */
-    #console-bar {
-      position: fixed;
-      bottom: 0; left: 0; right: 0;
-      height: var(--console-h);
-      background: #0a0a0c;
-      border-top: 1px solid var(--border);
-      z-index: 100;
-      display: flex;
-      flex-direction: column;
+    button:not(:disabled):hover, .button:hover { background: var(--surface-hover); }
+    button.primary, .button.primary { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+    button.primary:not(:disabled):hover, .button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .subtle { font-size: .91rem; color: var(--muted); }
+    .field { display: grid; gap: .4rem; text-align: left; }
+    .field > label { font-weight: 600; }
+    input:not([type="checkbox"]):not([type="file"]), select {
+      min-width: 0; min-height: 42px; padding: .45rem .65rem;
+      border: 1px solid var(--control-border); border-radius: 8px; background: var(--bg);
     }
-    .console-header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 7px 20px;
-      border-bottom: 1px solid var(--border);
-      flex-shrink: 0;
-      user-select: none;
+    input[type="url"] { width: 100%; }
+    input[type="number"] { width: 5rem; }
+    input[type="checkbox"] { inline-size: 1.15rem; block-size: 1.15rem; margin: .15rem 0 0; accent-color: var(--accent); flex: none; }
+    textarea { width: 100%; min-width: 0; }
+    .wrap { width: min(100% - 32px, 980px); margin: auto; }
+    .site-header { background: var(--surface); border-bottom: 1px solid var(--border); }
+    .site-header .wrap {
+      min-height: 65px; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap; padding-block: 10px;
     }
-    .console-title {
-      font-family: var(--font-mono); font-size: 11px;
-      text-transform: uppercase; letter-spacing: 0.18em;
-      color: var(--muted);
+    .wordmark { font-size: 1.15rem; font-weight: 750; letter-spacing: -.025em; color: var(--text); text-decoration: none; }
+    .wordmark span { color: var(--accent); }
+    main.wrap { padding: clamp(22px, 5vw, 44px) 0 40px; display: grid; gap: 18px; }
+    .intro { display: grid; gap: .45rem; }
+    .card { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+    .card-pad { padding: clamp(16px, 3vw, 28px); }
+    .stack { display: grid; gap: 15px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .source-inputs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 18px; align-items: start; }
+    #clip-options[open] { display: grid; gap: 8px; }
+    .form-options {
+      display: grid; grid-template-columns: minmax(165px, .7fr) minmax(0, 1.3fr);
+      gap: 14px 20px; align-items: start;
+      padding: 17px 0 0; border-top: 1px solid var(--border);
     }
-    .console-title em { color: var(--accent); font-style: normal; }
-    .console-actions { display: flex; align-items: center; gap: 12px; }
-    .console-status-dot {
-      width: 7px; height: 7px; border-radius: 50%;
-      background: var(--border); flex-shrink: 0;
-      transition: background 0.3s;
+    .form-options .wide { grid-column: 1 / -1; }
+    .check { display: flex; align-items: flex-start; gap: .65rem; cursor: pointer; }
+    .check strong { display: block; }
+    #speaker-count-options { margin-top: 8px; }
+    #speaker-count-options label, .viewer-tools label { font-weight: 600; }
+    .advanced { border-top: 1px solid var(--border); padding-top: 12px; }
+    summary { font-weight: 600; padding-block: 4px; }
+    .advanced[open] summary { margin-bottom: 10px; }
+    .advanced .stack { gap: 10px; }
+    .form-submit .primary { padding-inline: 1.2rem; min-height: 46px; }
+    #drop-zone {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px;
+      padding: 17px; border: 1px dashed var(--control-border); border-radius: 10px; background: var(--bg);
     }
-    .console-status-dot.active  { background: var(--accent); box-shadow: 0 0 6px var(--accent); animation: pulse 1.2s ease infinite; }
-    .console-status-dot.done    { background: var(--success); box-shadow: none; animation: none; }
-    .console-status-dot.error   { background: var(--error);   box-shadow: none; animation: none; }
-    .btn-console-clear {
-      background: none; border: none; font-family: var(--font-mono);
-      font-size: 11px; color: var(--muted); cursor: pointer; padding: 2px 6px;
-      transition: color 0.2s;
+    #drop-zone.has-file { border-color: var(--success); background: #47ffb00a; }
+    #drop-zone.dragover { border-color: var(--accent); background: var(--accent-soft); }
+    .file-picker { position: relative; display: inline-flex; }
+    .file-picker:focus-within { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 9px; }
+    .file-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    #drop-filename, .result-title { overflow-wrap: anywhere; font-weight: 650; }
+    #file-problem, #speaker-error { color: var(--danger); }
+    #file-problem:empty, #speaker-error:empty, #viewer-diarize-status:empty, #viewer-draft-status:empty { display: none; }
+    .status-bar, .error-msg, .upload-progress, #transc-progress, #result-card, #video-card { display: none; }
+    .status-bar.visible { display: flex; align-items: center; gap: .65rem; font-weight: 600; }
+    .error-msg.visible, .upload-progress.visible, #transc-progress.visible,
+    #result-card.visible, #video-card.visible { display: block; }
+    .error-msg, .notice {
+      border-radius: 8px; padding: .65rem .85rem; border: 1px solid #ff4f4f33;
+      background: #ff4f4f12; color: var(--danger);
     }
-    .btn-console-clear:hover { color: var(--text); }
+    .status-dot, .console-status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--control-border); flex: none; }
+    .status-dot.success, .console-status-dot.done { background: var(--success); }
+    .console-status-dot.active { background: var(--accent); }
+    .status-dot.error, .console-status-dot.error { background: var(--danger); }
+    .spinner {
+      inline-size: 18px; block-size: 18px; border: 2px solid var(--border);
+      border-top-color: var(--accent); border-radius: 50%; flex: none; animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .progress-bar-track, .tp-track { height: 6px; background: var(--surface-hover); border-radius: 8px; overflow: hidden; }
+    .progress-bar-fill, .tp-fill { height: 100%; width: 0; background: var(--accent); }
+    .progress-label, .tp-header { font-size: .88rem; color: var(--muted); margin-block: .3rem; }
+    .tp-header, .tp-right { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+    .result-header, .result-tools { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    .result-meta { min-width: min(260px, 100%); flex: 1; }
+    .result-tags { display: flex; gap: 7px 12px; flex-wrap: wrap; color: var(--muted); font-size: .9rem; }
+    #transcript-output {
+      display: block; min-height: 170px; max-height: 380px; resize: vertical;
+      border: 1px solid var(--control-border); border-radius: 10px; background: var(--bg); padding: 13px 15px;
+      line-height: 1.65;
+    }
+    #console-bar summary { display: flex; align-items: center; gap: .6rem; }
+    #console-bar summary::before { content: "▸"; }
+    #console-bar[open] summary::before { content: "▾"; }
     #log-output {
-      flex: 1; overflow-y: auto; padding: 8px 20px 10px;
-      font-family: var(--font-mono); font-size: 12px; font-weight: 300; line-height: 1.75;
+      padding: 11px; margin-top: .6rem; overflow: auto; max-height: 200px;
+      font: .82rem/1.6 Consolas, monospace; background: var(--bg); border-radius: 8px;
     }
-    #log-output::-webkit-scrollbar { width: 3px; }
-    #log-output::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
-    .log-line { display: flex; gap: 10px; }
-    .log-ts { color: #3a3a42; flex-shrink: 0; }
-    .log-msg { flex: 1; word-break: break-word; }
-    .log-line.step    .log-msg { color: var(--log-step); }
-    .log-line.model   .log-msg { color: var(--log-model); }
-    .log-line.segment .log-msg { color: var(--log-segment); font-style: italic; }
-    .log-line.success .log-msg { color: var(--log-success); }
-    .log-line.error   .log-msg { color: var(--log-error); }
-    .log-line.info    .log-msg { color: var(--log-info); }
-    .log-line.step    .log-msg::before { content: '▶ '; }
-    .log-line.success .log-msg::before { content: '✓ '; }
-    .log-line.error   .log-msg::before { content: '✗ '; }
-    .log-line.model   .log-msg::before { content: '🤖 '; }
-    /* Idle placeholder */
-    .log-idle { font-family: var(--font-mono); font-size: 12px; color: #2e2e36; padding-top: 4px; }
-    .log-idle::before { content: '$ '; }
-
-    /* ── Cards ── */
-    header { margin-bottom: 48px; animation: fadeDown 0.6s ease both; }
-    .label { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; opacity: 0.8; }
-    h1 { font-size: clamp(2rem, 6vw, 3.5rem); font-weight: 800; line-height: 1.05; letter-spacing: -0.03em; }
-    h1 span { color: var(--accent); }
-    .subtitle { margin-top: 12px; font-family: var(--font-mono); font-size: 13px; color: var(--muted); font-weight: 300; }
-    .model-badges { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
-    .badge { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; padding: 4px 10px; border-radius: 4px; border: 1px solid; }
-    .badge-canary { border-color: var(--canary); color: var(--canary); }
-    .badge-whisper { border-color: var(--accent); color: var(--accent); }
-
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 28px; margin-bottom: 24px; animation: fadeUp 0.6s 0.1s ease both; }
-    .input-group { display: flex; flex-direction: column; gap: 12px; }
-
-    .source-tabs { display: flex; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
-    .tab-btn { flex: 1; padding: 8px; border: none; background: transparent; font-family: var(--font-mono); font-size: 12px; color: var(--muted); cursor: pointer; border-radius: 7px; transition: background 0.2s, color 0.2s; }
-    .tab-btn.active { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
-    .tab-btn:hover:not(.active) { color: var(--text); }
-
-    .input-row { display: flex; gap: 12px; align-items: stretch; }
-    input[type="text"] { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; font-family: var(--font-mono); font-size: 13px; color: var(--text); outline: none; transition: border-color 0.2s; }
-    input[type="text"]:focus { border-color: var(--accent); }
-    input[type="text"]::placeholder { color: var(--muted); }
-
-    #drop-zone { position: relative; border: 1.5px dashed var(--border); border-radius: 12px; padding: 32px 20px; text-align: center; cursor: pointer; transition: border-color 0.2s, background 0.2s; background: var(--bg); }
-    #drop-zone:hover, #drop-zone.dragover { border-color: var(--accent); background: rgba(232,255,71,0.03); }
-    #drop-zone.has-file { border-color: var(--success); background: rgba(71,255,176,0.04); }
-    #drop-zone input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
-    .drop-icon { font-size: 28px; margin-bottom: 10px; line-height: 1; }
-    .drop-label { font-family: var(--font-mono); font-size: 13px; color: var(--muted); }
-    .drop-label strong { color: var(--text); }
-    .drop-formats { font-family: var(--font-mono); font-size: 11px; color: var(--muted); margin-top: 6px; letter-spacing: 0.05em; }
-    .drop-file-name { font-family: var(--font-mono); font-size: 13px; color: var(--success); margin-top: 8px; }
-    .drop-clear { display: inline-block; margin-top: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); cursor: pointer; text-decoration: underline; background: none; border: none; }
-    .drop-clear:hover { color: var(--error); }
-
-    .upload-progress { display: none; margin-top: 12px; }
-    .upload-progress.visible { display: block; }
-    .progress-bar-track { background: var(--border); border-radius: 4px; height: 4px; overflow: hidden; }
-    .progress-bar-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width 0.2s; width: 0%; }
-    .progress-label { font-family: var(--font-mono); font-size: 11px; color: var(--muted); margin-top: 6px; }
-
-    .lang-row { display: flex; gap: 12px; align-items: center; }
-    .lang-label { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.15em; color: var(--muted); white-space: nowrap; }
-    select { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; font-family: var(--font-mono); font-size: 13px; color: var(--text); outline: none; cursor: pointer; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236b6b72' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 14px center; padding-right: 36px; transition: border-color 0.2s; }
-    select:focus { border-color: var(--accent); }
-    select option { background: #1a1a1e; }
-    .routing-hint { font-family: var(--font-mono); font-size: 11px; color: var(--muted); padding: 8px 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 8px; }
-    .routing-hint .hl-canary { color: var(--canary); }
-    .routing-hint .hl-whisper { color: var(--accent); }
-
-    button#btn-submit { background: var(--accent); color: #0c0c0e; border: none; border-radius: 10px; padding: 14px 24px; font-family: var(--font-display); font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: background 0.2s, transform 0.1s; }
-    button#btn-submit:hover { background: var(--accent-dim); }
-    button#btn-submit:active { transform: scale(0.97); }
-    button#btn-submit:disabled, #btn-submit-file:disabled { background: var(--border); color: var(--muted); cursor: not-allowed; }
-
-    .status-bar { display: none; align-items: center; gap: 12px; margin-top: 20px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
-    .status-bar.visible { display: flex; }
-    .spinner { width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; flex-shrink: 0; }
-    .status-text { flex: 1; }
-    .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-    .status-dot.success { background: var(--success); }
-    .status-dot.error   { background: var(--error); }
-    .error-msg { font-family: var(--font-mono); font-size: 13px; color: var(--error); margin-top: 16px; padding: 12px 16px; background: rgba(255,79,79,0.07); border: 1px solid rgba(255,79,79,0.2); border-radius: 8px; display: none; }
-    .error-msg.visible { display: block; }
-
-    #transc-progress { display: none; margin-top: 14px; }
-    #transc-progress.visible { display: block; }
-    .tp-header { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--font-mono); font-size: 11px; margin-bottom: 6px; }
-    .tp-label { color: var(--muted); }
-    .tp-right { display: flex; gap: 14px; color: var(--muted); }
-    .tp-pct   { color: var(--accent); font-weight: 700; }
-    .tp-track { background: var(--border); border-radius: 3px; height: 3px; overflow: hidden; }
-    .tp-fill  { height: 100%; background: var(--accent); border-radius: 3px; width: 0%; transition: width 0.5s ease; }
-
-    #result-card { display: none; animation: fadeUp 0.4s ease both; }
-    #result-card.visible { display: block; padding-bottom: calc(var(--console-h) + 40px); }
-    #result-card.visible { display: block; }
-    .result-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-    .result-meta { flex: 1; min-width: 0; }
-    .result-title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .result-tags { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
-    .result-tag { font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.12em; padding: 3px 8px; border-radius: 4px; border: 1px solid; }
-    .result-tag.lang { border-color: rgba(232,255,71,0.3); color: var(--accent); }
-    .result-tag.model-canary { border-color: rgba(71,200,255,0.3); color: var(--canary); }
-    .result-tag.model-whisper { border-color: rgba(232,255,71,0.3); color: var(--accent); }
-    .actions { display: flex; gap: 8px; flex-shrink: 0; }
-    .btn-action { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; font-family: var(--font-mono); font-size: 12px; color: var(--text); cursor: pointer; transition: border-color 0.2s, color 0.2s; white-space: nowrap; }
-    .btn-action:hover { border-color: var(--accent); color: var(--accent); }
-    .btn-action.copied { border-color: var(--success); color: var(--success); }
-    textarea#transcript-output { width: 100%; min-height: 320px; height: auto; resize: none; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 18px; font-family: var(--font-mono); font-size: 13px; font-weight: 300; color: var(--text); line-height: 1.7; resize: vertical; outline: none; }
-
-    .option-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 8px; }
-    .option-label { font-family: var(--font-mono); font-size: 11px; }
-    .option-title { color: var(--text); text-transform: uppercase; letter-spacing: 0.15em; }
-    .option-hint  { color: var(--muted); margin-top: 3px; }
-    .pill-toggle  { position: relative; display: inline-block; width: 40px; height: 22px; cursor: pointer; flex-shrink: 0; }
-    .pill-toggle input { opacity: 0; width: 0; height: 0; position: absolute; }
-    .pill-track   { position: absolute; inset: 0; border-radius: 11px; background: var(--border); transition: background 0.2s, border-color 0.2s; border: 1px solid var(--border); }
-    .pill-toggle input:checked + .pill-track { background: var(--accent); border-color: var(--accent); }
-    .pill-thumb   { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 0.2s, background 0.2s; pointer-events: none; }
-    .pill-toggle input:checked ~ .pill-thumb { transform: translateX(18px); background: #0c0c0e; }
-
-    @keyframes fadeDown { from { opacity:0; transform:translateY(-16px); } to { opacity:1; transform:translateY(0); } }
-    @keyframes fadeUp   { from { opacity:0; transform:translateY(16px);  } to { opacity:1; transform:translateY(0); } }
-    @keyframes spin     { to { transform: rotate(360deg); } }
-    @keyframes pulse    { 0%,100% { opacity:1; } 50% { opacity:0.4; } }
-
-    /* ── Interactive viewer ── */
-    #viewer-overlay {
-      position: fixed; inset: 0; z-index: 400;
-      background: var(--bg);
-      display: flex; flex-direction: column; overflow: hidden;
+    .log-line { display: flex; gap: .6rem; overflow-wrap: anywhere; }
+    .log-ts, .log-idle { color: var(--muted); }
+    .log-line.step .log-msg { color: #b47fff; }
+    .log-line.model .log-msg { color: #47c8ff; }
+    .log-line.success .log-msg { color: var(--success); }
+    .log-line.error .log-msg { color: var(--danger); }
+    dialog {
+      border: 1px solid var(--border); border-radius: var(--radius);
+      color: var(--text); background: var(--surface); padding: 0;
+      box-shadow: 0 18px 60px #000a; max-width: calc(100vw - 24px);
     }
-    #viewer-header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 14px 24px; border-bottom: 1px solid var(--border); flex-shrink: 0;
-      gap: 16px;
+    dialog::backdrop { background: #000a; }
+    #viewer-overlay { width: 1040px; height: min(870px, calc(100dvh - 24px)); max-height: calc(100dvh - 24px); }
+    #viewer-overlay[open] { display: flex; flex-direction: column; overflow: auto; }
+    #viewer-header, .viewer-tools, #viewer-player, .modal-header, .modal-footer {
+      padding: 12px clamp(12px, 3vw, 21px); border-bottom: 1px solid var(--border);
     }
-    .viewer-title {
-      font-family: var(--font-mono); font-size: 13px; color: var(--muted);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1;
-    }
-    .viewer-title em { color: var(--text); font-style: normal; font-weight: 700; }
-    .viewer-actions { display: flex; gap: 8px; flex-shrink: 0; }
-    #viewer-player {
-      display: flex; align-items: center; gap: 14px;
-      padding: 10px 24px; border-bottom: 1px solid var(--border); flex-shrink: 0;
-      background: #0a0a0c;
-    }
-    #viewer-play-btn {
-      width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0;
-      background: var(--accent); border: none; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 13px; color: #0c0c0e; transition: background 0.2s;
-    }
-    #viewer-play-btn:hover { background: var(--accent-dim); }
-    #viewer-progress-wrap {
-      flex: 1; display: flex; flex-direction: column; gap: 4px;
-    }
-    #viewer-progress-track {
-      height: 4px; background: var(--border); border-radius: 2px; cursor: pointer; position: relative;
-    }
-    #viewer-progress-fill {
-      height: 100%; background: var(--accent); border-radius: 2px;
-      width: 0%; pointer-events: none; transition: width 0.1s linear;
-    }
-    #viewer-time {
-      font-family: var(--font-mono); font-size: 11px; color: var(--muted); text-align: right;
-    }
-    #viewer-body {
-      flex: 1; overflow-y: auto; padding: 16px 24px;
-      display: flex; flex-direction: column; gap: 2px;
-    }
-    #viewer-body::-webkit-scrollbar { width: 4px; }
-    #viewer-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+    .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+    #viewer-header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; gap: 10px; position: sticky; top: 0; z-index: 1; background: var(--surface); }
+    #viewer-header h2 { min-width: 0; overflow-wrap: anywhere; align-self: center; }
+    #viewer-close { grid-column: 3; grid-row: 1; }
+    #viewer-player audio { width: 100%; display: block; }
+    #viewer-diarize-status { padding: .6rem clamp(12px, 3vw, 21px); color: var(--muted); }
+    #viewer-voice-references, #viewer-voice-review-status { margin-block: .5rem; }
+    #viewer-voice-review-status:empty { display: none; }
+    #viewer-reference-list .row { margin-top: .35rem; }
+    #viewer-body { flex: 1 1 360px; min-height: 160px; overflow: auto; padding: 12px clamp(12px, 3vw, 21px); }
     .vseg {
-      padding: 10px 14px; border-radius: 8px; cursor: pointer;
-      border-left: 2px solid transparent;
-      transition: background 0.12s, border-color 0.12s;
-      display: flex; gap: 14px; align-items: flex-start;
+      padding: 10px 12px; display: grid; grid-template-columns: minmax(108px, 23%) minmax(0, 1fr);
+      gap: 8px 16px; border: 1px solid transparent; border-radius: 9px;
     }
-    .vseg:hover { background: rgba(255,255,255,0.035); }
-    .vseg.vseg-active {
-      background: rgba(232,255,71,0.06); border-left-color: var(--accent);
+    .vseg + .vseg { border-top-color: var(--border); }
+    .vseg.vseg-active { background: var(--accent-soft); border-color: var(--accent-border); }
+    .vseg-meta { display: flex; flex-wrap: wrap; align-items: center; align-content: start; gap: 6px; }
+    .vseg-meta select { max-width: 100%; font-size: .86rem; }
+    .vseg-time { min-height: 34px; padding: .2rem .45rem; font-variant-numeric: tabular-nums; }
+    .vseg-text, #viewer-fallback { overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; padding: 5px 3px; }
+    .vseg-text:focus, #viewer-fallback:focus { background: var(--surface-hover); border-radius: 4px; }
+    #viewer-no-ts { color: var(--muted); margin-bottom: .5rem; }
+    #speaker-modal-overlay, #help-dialog, #voice-profiles-dialog { width: 600px; max-height: calc(100dvh - 24px); }
+    #speaker-modal-overlay[open] { display: flex; flex-direction: column; }
+    #speaker-rows { overflow: auto; padding: 14px; display: grid; gap: 10px; }
+    .speaker-row { display: grid; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .speaker-row-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .speaker-label { font-weight: 650; }
+    #speaker-profile-status { padding-inline: 14px; }
+    #speaker-profile-status:empty, #voice-profiles-status:empty { display: none; }
+    .speaker-excerpt { color: var(--muted); overflow-wrap: anywhere; }
+    .speaker-merge-row { display: grid; gap: 4px; }
+    .modal-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); border-bottom: 0; }
+    #speaker-error { padding-inline: 14px; }
+    @media (max-width: 600px) {
+      .wrap { width: calc(100% - 24px); }
+      .form-options, .source-inputs { grid-template-columns: 1fr; }
+      .vseg { grid-template-columns: 1fr; padding-inline: 8px; }
+      #viewer-overlay { max-width: 100vw; max-height: 100dvh; height: 100dvh; margin: 0; border-radius: 0; }
+      #viewer-header { grid-template-columns: minmax(0, 1fr) auto; }
+      #viewer-close { grid-column: 2; }
+      #viewer-export-tools { grid-column: 1 / -1; grid-row: 2; }
     }
-    .vseg-meta {
-      display: flex; flex-direction: column; gap: 3px;
-      min-width: 72px; flex-shrink: 0; padding-top: 1px;
-    }
-    .vseg-time {
-      font-family: var(--font-mono); font-size: 10px; color: var(--muted);
-      white-space: nowrap;
-    }
-    .vseg-speaker {
-      font-family: var(--font-mono); font-size: 10px; color: var(--accent);
-      text-transform: uppercase; letter-spacing: 0.08em; white-space: nowrap;
-    }
-    .vseg-text {
-      font-family: var(--font-mono); font-size: 13px; font-weight: 300;
-      color: var(--text); line-height: 1.7; flex: 1; outline: none;
-      word-break: break-word;
-    }
-    .vseg-text:focus { color: var(--text); }
-    #viewer-fallback {
-      font-family: var(--font-mono); font-size: 13px; font-weight: 300;
-      color: var(--text); line-height: 1.8; white-space: pre-wrap; padding: 8px 0;
-    }
-    #viewer-no-ts {
-      font-family: var(--font-mono); font-size: 11px; color: var(--muted);
-      padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px;
-      margin-bottom: 16px;
-    }
-
-    /* ── Speaker naming modal ── */
-    #speaker-modal-overlay {
-      position: fixed; inset: 0; z-index: 200;
-      background: rgba(0,0,0,0.72);
-      display: flex; align-items: center; justify-content: center;
-      padding: 24px;
-    }
-    #speaker-modal {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
-      width: 100%; max-width: 560px; max-height: 80vh;
-      display: flex; flex-direction: column;
-      animation: fadeUp 0.25s ease both;
-    }
-    .modal-header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 20px 24px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0;
-    }
-    .modal-title { font-size: 15px; font-weight: 700; }
-    .modal-close {
-      background: none; border: none; color: var(--muted); font-size: 20px;
-      cursor: pointer; line-height: 1; padding: 2px 6px; border-radius: 4px;
-      transition: color 0.15s;
-    }
-    .modal-close:hover { color: var(--text); }
-    #speaker-rows { flex: 1; overflow-y: auto; padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; }
-    #speaker-rows::-webkit-scrollbar { width: 3px; }
-    #speaker-rows::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
-    .speaker-row {
-      background: rgba(255,255,255,0.02); border: 1px solid var(--border);
-      border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
-    }
-    .speaker-row-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .speaker-label { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.15em; color: var(--accent); }
-    .btn-play-clip {
-      background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
-      padding: 5px 12px; font-family: var(--font-mono); font-size: 11px; color: var(--muted);
-      cursor: pointer; transition: border-color 0.2s, color 0.2s; white-space: nowrap; flex-shrink: 0;
-    }
-    .btn-play-clip:hover { border-color: var(--accent); color: var(--accent); }
-    .btn-play-clip.playing { border-color: var(--success); color: var(--success); }
-    .speaker-name-input {
-      width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-      padding: 10px 14px; font-family: var(--font-mono); font-size: 13px; color: var(--text);
-      outline: none; transition: border-color 0.2s;
-    }
-    .speaker-name-input:focus { border-color: var(--accent); }
-    .speaker-name-input::placeholder { color: var(--muted); }
-    .speaker-name-input:disabled { opacity: 0.35; cursor: not-allowed; }
-    .speaker-merge-row { display: flex; align-items: center; gap: 10px; }
-    .speaker-merge-label {
-      font-family: var(--font-mono); font-size: 11px; color: var(--muted);
-      white-space: nowrap; flex-shrink: 0;
-    }
-    .speaker-merge-select {
-      flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-      padding: 8px 12px; font-family: var(--font-mono); font-size: 12px; color: var(--text);
-      outline: none; cursor: pointer; appearance: none;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236b6b72' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
-      background-repeat: no-repeat; background-position: right 10px center; padding-right: 28px;
-      transition: border-color 0.2s;
-    }
-    .speaker-merge-select:focus { border-color: var(--accent); }
-    .speaker-merge-select option { background: #1a1a1e; }
-    .speaker-excerpt {
-      font-family: var(--font-mono); font-size: 12px; font-weight: 300; color: var(--muted);
-      font-style: italic; line-height: 1.6; border-left: 2px solid var(--border);
-      padding-left: 10px; word-break: break-word;
-    }
-    .modal-footer {
-      display: flex; gap: 10px; justify-content: flex-end;
-      padding: 16px 24px 20px; border-top: 1px solid var(--border); flex-shrink: 0;
-    }
-    .btn-modal-cancel {
-      background: none; border: 1px solid var(--border); border-radius: 8px;
-      padding: 10px 18px; font-family: var(--font-mono); font-size: 12px; color: var(--muted);
-      cursor: pointer; transition: border-color 0.2s, color 0.2s;
-    }
-    .btn-modal-cancel:hover { border-color: var(--text); color: var(--text); }
-    .btn-modal-save {
-      background: var(--accent); border: none; border-radius: 8px;
-      padding: 10px 18px; font-family: var(--font-display); font-size: 13px; font-weight: 700;
-      color: #0c0c0e; cursor: pointer; transition: background 0.2s;
-    }
-    .btn-modal-save:hover { background: var(--accent-dim); }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
   </style>
 </head>
 <body>
-  <div class="wrapper">
-    <header>
-      <div class="label">LEX-IA · ASR · GPU Local</div>
-      <h1>LEX<span>-IA</span></h1>
-      <p class="subtitle">// transcription audio &amp; vidéo · routage automatique</p>
-      <div class="model-badges">
-        <span class="badge badge-canary">Canary-Qwen-2.5B → anglais</span>
-        <span class="badge badge-whisper">Whisper large-v3 → autres langues</span>
-      </div>
-    </header>
+  <header class="site-header">
+    <div class="wrap">
+      <span class="wordmark">LEX<span>-IA</span></span>
+      <button type="button" id="help-button">Mode d’emploi</button>
+    </div>
+  </header>
 
-    <div class="card">
-      <div class="input-group">
-        <div class="source-tabs">
-          <button class="tab-btn active" id="tab-url" onclick="switchTab('url')">🔗 URL YouTube</button>
-          <button class="tab-btn" id="tab-file" onclick="switchTab('file')">📁 Fichier local</button>
-        </div>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="work-title">
+      <h1 id="work-title">Transcrire un audio ou une vidéo</h1>
+      <p class="subtle" id="work-hint">Collez un lien YouTube ou importez un enregistrement. Vous pourrez relire le texte et l’exporter.</p>
+    </section>
 
-        <div id="panel-url">
-          <div class="input-row">
-            <input type="text" id="url-input" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" spellcheck="false" />
-            <button id="btn-submit">Transcrire</button>
+    <section class="card" aria-label="Source et réglages">
+      <form id="work-form" class="card-pad stack" novalidate>
+        <div class="source-inputs">
+          <div class="field">
+            <label for="url-input">Lien de la vidéo</label>
+            <input type="url" id="url-input" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off" spellcheck="false" />
           </div>
-        </div>
-
-        <div id="panel-file" style="display:none;">
           <div id="drop-zone">
-            <input type="file" id="file-input" accept="video/*,audio/*,.mp4,.mkv,.avi,.mov,.webm,.mp3,.wav,.flac,.ogg,.m4a,.aac" />
+            <label class="button file-picker" for="file-input">
+              Choisir un fichier
+              <input type="file" id="file-input" accept="video/*,audio/*,.mp4,.mkv,.avi,.mov,.webm,.mp3,.wav,.flac,.ogg,.m4a,.aac" aria-describedby="file-limit" />
+            </label>
             <div id="drop-idle">
-              <div class="drop-icon">🎬</div>
-              <div class="drop-label"><strong>Glisse un fichier ici</strong> ou clique pour parcourir</div>
-              <div class="drop-formats">mp4 · mkv · avi · mov · webm · mp3 · wav · flac · ogg · m4a · aac</div>
+              <strong>Ou déposez-le ici</strong>
+              <div class="subtle" id="file-limit">Audio ou vidéo, jusqu’à 512 Mio.</div>
             </div>
-            <div id="drop-selected" style="display:none;">
-              <div class="drop-icon">✅</div>
-              <div class="drop-file-name" id="drop-filename"></div>
-              <div class="drop-formats" id="drop-filesize"></div>
-              <button class="drop-clear" id="btn-drop-clear" onclick="clearFile(event)">Changer de fichier</button>
+            <div id="drop-selected" hidden>
+              <div id="drop-filename"></div>
+              <div class="subtle" id="drop-filesize"></div>
+            </div>
+            <button type="button" id="btn-drop-clear" hidden>Retirer</button>
+          </div>
+          <p id="file-problem" role="alert"></p>
+        </div>
+
+        <details id="clip-options">
+          <summary>Choisir un extrait</summary>
+          <div class="row">
+            <div class="field"><label for="clip-start">Début</label><input id="clip-start" placeholder="0:00" autocomplete="off" /></div>
+            <div class="field"><label for="clip-end">Fin (facultative)</label><input id="clip-end" placeholder="12:30" autocomplete="off" /></div>
+          </div>
+          <p class="subtle">Saisissez des secondes ou un repère comme 12:30 ou 1:12:30.</p>
+        </details>
+
+        <div id="transcribe-options" class="form-options">
+          <div class="field">
+            <label for="lang-select">Langue de l’audio</label>
+            <select id="lang-select">
+              <option value="auto">Détecter automatiquement</option>
+              <option value="en">Anglais</option><option value="fr">Français</option>
+              <option value="de">Allemand</option><option value="es">Espagnol</option>
+              <option value="it">Italien</option><option value="pt">Portugais</option>
+              <option value="nl">Néerlandais</option><option value="pl">Polonais</option>
+              <option value="el">Grec</option><option value="zh">Chinois</option>
+              <option value="ja">Japonais</option><option value="ko">Coréen</option>
+              <option value="vi">Vietnamien</option><option value="ar">Arabe</option>
+            </select>
+          </div>
+          <div>
+            <label class="check">
+              <input type="checkbox" id="toggle-diarize" />
+              <span><strong>Distinguer les personnes qui parlent</strong><span class="subtle">Utile pour un entretien ou une discussion.</span></span>
+            </label>
+            <div id="speaker-count-options" class="row" hidden>
+              <label for="speaker-count-mode">Nombre de voix</label>
+              <select id="speaker-count-mode">
+                <option value="">Autodétection</option>
+                <option value="num_speakers">Nombre exact</option>
+                <option value="max_speakers">Nombre maximal</option>
+              </select>
+              <input id="speaker-count" type="number" min="1" max="20" value="2" required aria-label="Nombre de voix" hidden />
             </div>
           </div>
-          <div class="upload-progress" id="upload-progress">
-            <div class="progress-bar-track"><div class="progress-bar-fill" id="progress-fill"></div></div>
-            <div class="progress-label" id="progress-label">Envoi en cours...</div>
-          </div>
-          <div style="margin-top:12px;display:flex;gap:8px;align-items:stretch;">
-            <button id="btn-submit-file" style="flex:1;background:var(--accent);color:#0c0c0e;border:none;border-radius:10px;padding:14px;font-family:var(--font-display);font-size:14px;font-weight:700;cursor:pointer;transition:background 0.2s;">Transcrire</button>
-            <div id="btn-test-group" style="display:none;flex-direction:column;gap:4px;">
-              <span style="font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:0.12em;color:var(--muted);text-align:center;line-height:1;">Test</span>
-              <div style="display:flex;gap:4px;">
-                <button class="btn-test" id="btn-test-15s" data-secs="15" style="background:var(--bg);color:var(--accent);border:1px solid rgba(232,255,71,0.4);border-radius:8px;padding:8px 10px;font-family:var(--font-mono);font-size:11px;cursor:pointer;white-space:nowrap;transition:border-color 0.2s,color 0.2s;" title="Pipeline complet sur les 15 premières secondes">15s</button>
-                <button class="btn-test" id="btn-test-30s" data-secs="30" style="background:var(--bg);color:var(--accent);border:1px solid rgba(232,255,71,0.4);border-radius:8px;padding:8px 10px;font-family:var(--font-mono);font-size:11px;cursor:pointer;white-space:nowrap;transition:border-color 0.2s,color 0.2s;" title="Pipeline complet sur les 30 premières secondes">30s</button>
-                <button class="btn-test" id="btn-test-60s" data-secs="60" style="background:var(--bg);color:var(--accent);border:1px solid rgba(232,255,71,0.4);border-radius:8px;padding:8px 10px;font-family:var(--font-mono);font-size:11px;cursor:pointer;white-space:nowrap;transition:border-color 0.2s,color 0.2s;" title="Pipeline complet sur la première minute">1min</button>
+          <details class="advanced wide">
+            <summary>Réglages avancés</summary>
+            <div class="stack">
+              <label class="check"><input type="checkbox" id="toggle-preprocess" /> <span>Réduire le bruit de fond <span class="subtle">(seulement si le bruit couvre les voix : peut supprimer la ponctuation et des mots)</span></span></label>
+              <label class="check" id="row-name-speakers" hidden>
+                <input type="checkbox" id="toggle-name-speakers" /> <span>Proposer de nommer les voix après la transcription</span>
+              </label>
+              <label class="check" id="row-recognize-speakers" hidden>
+                <input type="checkbox" id="toggle-recognize-speakers" /> <span>Reconnaître les voix enregistrées dans ce navigateur</span>
+              </label>
+              <div class="row">
+                <button type="button" id="btn-voice-profiles" onclick="openVoiceProfiles()">Mes empreintes vocales</button>
+                <button type="button" id="btn-test-diarize" onclick="testDiarize()">Vérifier la détection des voix</button>
+                <span id="diarize-test-result" class="subtle" role="status"></span>
+              </div>
+              <div class="row" id="video-quality-tools" hidden>
+                <label for="video-quality">Qualité de la vidéo téléchargée</label>
+                <select id="video-quality">
+                  <option value="best">Meilleure disponible</option>
+                  <option value="1080">1080p maximum</option>
+                  <option value="720">720p maximum</option>
+                  <option value="480">480p maximum</option>
+                </select>
+              </div>
+              <div class="row" id="btn-test-group" hidden>
+                <span class="subtle">Transcrire seulement le début</span>
+                <button class="btn-test" type="button" data-secs="15">15 s</button>
+                <button class="btn-test" type="button" data-secs="30">30 s</button>
+                <button class="btn-test" type="button" data-secs="60">1 min</button>
               </div>
             </div>
-          </div>
+          </details>
         </div>
 
-        <div class="lang-row">
-          <span class="lang-label">Langue</span>
-          <select id="lang-select">
-            <option value="auto">Détection automatique</option>
-            <option value="en">Anglais</option>
-            <option value="fr">Français</option>
-            <option value="de">Allemand</option>
-            <option value="es">Espagnol</option>
-            <option value="it">Italien</option>
-            <option value="pt">Portugais</option>
-            <option value="nl">Néerlandais</option>
-            <option value="pl">Polonais</option>
-            <option value="ru">Russe</option>
-            <option value="zh">Chinois</option>
-            <option value="ja">Japonais</option>
-            <option value="ko">Coréen</option>
-            <option value="ar">Arabe</option>
-          </select>
+        <div class="row" id="clip-selection" hidden>
+          <strong id="clip-summary" role="status"></strong>
+          <button type="button" id="btn-clip-reset">Revenir au média entier</button>
         </div>
-        <div class="routing-hint" id="routing-hint">
-          → <span class="hl-canary">Canary-Qwen-2.5B</span> si anglais détecté,
-          sinon <span class="hl-whisper">Whisper large-v3</span>
+        <div class="row form-submit">
+          <button type="submit" class="primary" id="btn-submit">Transcrire</button>
+          <button type="button" id="btn-submit-video" hidden>Télécharger la vidéo</button>
         </div>
-        <div class="option-row">
-          <div class="option-label">
-            <div class="option-title">Prétraitement audio</div>
-            <div class="option-hint">filtre HP · débruitage spectral · normalisation RMS</div>
+        <div class="status-bar" id="status-bar" role="status">
+          <div class="spinner" id="spinner" aria-hidden="true"></div>
+          <div class="status-dot" id="status-dot" style="display:none" aria-hidden="true"></div>
+          <span id="status-text"></span>
+        </div>
+        <div class="upload-progress" id="upload-progress">
+          <div class="progress-bar-track"><div class="progress-bar-fill" id="progress-fill"></div></div>
+          <div class="progress-label" id="progress-label"></div>
+        </div>
+        <div id="transc-progress">
+          <div class="tp-header">
+            <span id="tp-label"></span>
+            <div class="tp-right"><span id="tp-pos"></span><strong id="tp-pct"></strong></div>
           </div>
-          <label class="pill-toggle" title="Activer le prétraitement DSP avant transcription">
-            <input type="checkbox" id="toggle-preprocess" checked />
-            <span class="pill-track"></span>
-            <span class="pill-thumb"></span>
-          </label>
+          <div class="tp-track"><div class="tp-fill" id="tp-fill"></div></div>
         </div>
-        <div class="option-row">
-          <div class="option-label">
-            <div class="option-title">Diarisation</div>
-            <div class="option-hint">identification des locuteurs · nécessite HF_TOKEN</div>
-          </div>
-          <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
-            <button class="btn-action" id="btn-test-diarize" style="font-size:11px;padding:5px 10px;" onclick="testDiarize()">Tester</button>
-            <label class="pill-toggle" title="Identifier qui parle et quand (pyannote · HF_TOKEN requis)">
-              <input type="checkbox" id="toggle-diarize" />
-              <span class="pill-track"></span>
-              <span class="pill-thumb"></span>
-            </label>
-          </div>
-        </div>
-        <div id="diarize-test-result" style="display:none;font-family:var(--font-mono);font-size:11px;padding:8px 12px;border-radius:6px;margin-top:-8px;"></div>
-        <div class="option-row" id="row-name-speakers" style="display:none;">
-          <div class="option-label">
-            <div class="option-title">Nommer les locuteurs</div>
-            <div class="option-hint">modale de renommage apres la transcription</div>
-          </div>
-          <label class="pill-toggle" title="Afficher une modale pour nommer chaque locuteur">
-            <input type="checkbox" id="toggle-name-speakers" />
-            <span class="pill-track"></span>
-            <span class="pill-thumb"></span>
-          </label>
-        </div>
-      </div>
+        <p class="error-msg" id="error-msg" role="alert"></p>
+      </form>
+    </section>
 
-      <div class="status-bar" id="status-bar">
-        <div class="spinner" id="spinner"></div>
-        <div class="status-dot" id="status-dot" style="display:none"></div>
-        <span class="status-text" id="status-text">En attente...</span>
+    <section class="card card-pad" id="recovery-tools" aria-label="Reprendre un travail" hidden>
+      <div class="row">
+        <button type="button" id="btn-resume-job" hidden>Reprendre le dernier traitement</button>
+        <button type="button" id="btn-open-draft" hidden>Ouvrir le brouillon</button>
+        <button type="button" id="btn-delete-draft" hidden>Supprimer le brouillon</button>
       </div>
-      <div id="transc-progress">
-        <div class="tp-header">
-          <span class="tp-label" id="tp-label">Transcription en cours...</span>
-          <div class="tp-right">
-            <span id="tp-pos"></span>
-            <span class="tp-pct" id="tp-pct">0%</span>
+      <p class="subtle" id="recovery-status" role="status" hidden></p>
+    </section>
+
+    <section class="card card-pad" id="result-card" aria-labelledby="result-heading">
+      <div class="stack">
+        <div class="result-header">
+          <div class="result-meta">
+            <h2 id="result-heading" tabindex="-1">Votre transcription</h2>
+            <div class="result-title" id="result-title"></div>
+            <div class="result-tags">
+              <span id="result-lang"></span><span id="result-duration"></span>
+              <span id="result-diarized"></span><span id="result-test-mode"></span>
+            </div>
+          </div>
+          <button type="button" class="primary" id="btn-open-viewer">Relire et corriger</button>
+        </div>
+        <p class="notice" id="result-warning" hidden></p>
+        <textarea id="transcript-output" aria-label="Texte de la transcription" readonly></textarea>
+        <div class="result-tools">
+          <div class="row">
+            <select id="result-export-format" aria-label="Format d’export">
+              <option value="txt">Texte (.txt)</option><option value="srt">Sous-titres (.srt)</option>
+              <option value="vtt">Sous-titres (.vtt)</option><option value="json">Données (.json)</option>
+              <option value="html">Page d’écoute avec l’audio (.html)</option>
+            </select>
+            <button type="button" id="btn-download">Exporter</button>
+          </div>
+          <div class="row">
+            <button type="button" id="btn-copy">Copier le texte</button>
+            <button type="button" id="btn-save-draft">Enregistrer le brouillon</button>
+            <a class="button" id="btn-download-audio" download>Enregistrer l’audio</a>
           </div>
         </div>
-        <div class="tp-track"><div class="tp-fill" id="tp-fill"></div></div>
+        <p id="result-feedback" class="subtle" role="status"></p>
       </div>
-      <div class="error-msg" id="error-msg"></div>
-    </div>
+    </section>
 
-    <div class="card" id="result-card">
-      <div class="result-header">
-        <div class="result-meta">
-          <div class="result-title" id="result-title">—</div>
-          <div class="result-tags">
-            <span class="result-tag lang" id="result-lang"></span>
-            <span class="result-tag" id="result-model"></span>
-            <span class="result-tag model-canary" id="result-diarized" style="display:none">Diarisation</span>
-            <span class="result-tag" id="result-test-mode" style="display:none;border-color:rgba(232,255,71,0.4);color:var(--accent)"></span>
-          </div>
+    <section class="card card-pad" id="video-card" aria-labelledby="video-heading">
+      <div class="stack">
+        <div>
+          <h2 id="video-heading" tabindex="-1">Votre vidéo est prête</h2>
+          <div class="result-title" id="video-title"></div>
+          <div class="result-tags"><span id="video-ext"></span><span id="video-size"></span></div>
         </div>
-        <div class="actions">
-          <button class="btn-action" id="btn-open-viewer" style="display:none">Viewer</button>
-          <button class="btn-action" id="btn-open-speakers" style="display:none">Interlocuteurs</button>
-          <button class="btn-action" id="btn-copy">Copier</button>
-          <button class="btn-action" id="btn-download">Télécharger .txt</button>
-          <button class="btn-action" id="btn-download-audio" style="display:none">Télécharger .mp3</button>
+        <div class="row">
+          <a class="button primary" id="btn-video-save" download>Enregistrer la vidéo</a>
+          <button type="button" id="btn-video-transcribe">Réutiliser ce lien</button>
         </div>
       </div>
-      <textarea id="transcript-output" readonly></textarea>
-    </div>
-  </div>
+    </section>
 
-  <!-- Interactive viewer overlay -->
-  <div id="viewer-overlay" style="display:none;">
+    <details class="card card-pad" id="console-bar">
+      <summary><span class="console-status-dot" id="console-dot" aria-hidden="true"></span> Journal du traitement</summary>
+      <div id="log-output"><span class="log-idle">Le journal apparaît quand un traitement démarre.</span></div>
+    </details>
+  </main>
+
+  <dialog id="viewer-overlay" aria-labelledby="viewer-title-text">
     <div id="viewer-header">
-      <span class="viewer-title" id="viewer-title-text">// <em>Viewer interactif</em></span>
-      <div class="viewer-actions">
-        <button class="btn-action" onclick="exportViewerTranscript()">Exporter .txt</button>
-        <button class="btn-action" onclick="closeViewer()">Fermer</button>
+      <h2 id="viewer-title-text"></h2>
+      <div class="row" id="viewer-export-tools">
+        <select id="viewer-export-format" aria-label="Format d’export du lecteur">
+          <option value="txt">Texte (.txt)</option><option value="srt">Sous-titres (.srt)</option>
+          <option value="vtt">Sous-titres (.vtt)</option><option value="json">Données (.json)</option>
+              <option value="html">Page d’écoute avec l’audio (.html)</option>
+        </select>
+        <button type="button" class="primary" onclick="exportViewerTranscript()">Exporter</button>
+        <button type="button" id="viewer-save-draft">Enregistrer le brouillon</button>
+      </div>
+      <button type="button" id="viewer-close" onclick="closeViewer()">Fermer</button>
+    </div>
+    <div id="viewer-player"><audio id="viewer-audio" controls preload="metadata" aria-label="Écouter l’enregistrement"></audio></div>
+    <div class="viewer-tools row" id="viewer-review-tools" hidden>
+      <button type="button" id="viewer-next-review">Passage suivant à vérifier</button>
+      <button type="button" id="viewer-mark-reviewed" hidden>Marquer comme vérifié</button>
+      <button type="button" id="viewer-name-review" hidden>Nommer cette voix</button>
+      <span id="viewer-review-status" class="subtle" role="status"></span>
+    </div>
+    <p id="viewer-draft-status" class="viewer-tools subtle" role="status"></p>
+    <div class="viewer-tools" id="viewer-speaker-tools" hidden>
+      <div class="row">
+        <label for="viewer-speaker-filter">Afficher</label>
+        <select id="viewer-speaker-filter"></select>
+        <button type="button" id="viewer-next-speaker" onclick="playNextPassage()">Écouter le passage suivant</button>
+        <button type="button" id="viewer-speaker-names" onclick="showSpeakerModal(currentJob, currentVoiceJobId)">Nommer ou fusionner les voix</button>
+        <button type="button" id="viewer-undo-speaker" onclick="undoSpeakerChange()" hidden>Annuler la dernière correction des voix</button>
       </div>
     </div>
-    <div id="viewer-player">
-      <button id="viewer-play-btn" onclick="togglePlay()">▶</button>
-      <div id="viewer-progress-wrap">
-        <div id="viewer-progress-track" onclick="seekFromClick(event)">
-          <div id="viewer-progress-fill"></div>
-        </div>
-        <div id="viewer-time">0:00 / 0:00</div>
+    <details class="viewer-tools" id="viewer-overlap-tools" hidden>
+      <summary id="viewer-overlap-label">Paroles simultanées</summary>
+      <div class="row">
+        <select id="viewer-overlap-select" aria-label="Passage avec paroles simultanées"></select>
+        <button type="button" id="viewer-overlap-play" onclick="playOverlap()">Écouter ce passage</button>
       </div>
-      <audio id="viewer-audio" preload="none"></audio>
-    </div>
-    <div id="viewer-body"></div>
-  </div>
+    </details>
+    <details class="viewer-tools" id="viewer-diarize-tools" hidden>
+      <summary id="viewer-diarize-label">Recalculer les voix</summary>
+      <div class="row">
+        <label for="viewer-count-mode">Nombre de voix</label>
+        <select id="viewer-count-mode">
+          <option value="">Autodétection</option>
+          <option value="num_speakers">Nombre exact</option>
+          <option value="max_speakers">Nombre maximal</option>
+        </select>
+        <input id="viewer-count" type="number" min="1" max="20" value="2" required aria-label="Nombre de voix" hidden />
+        <button type="button" id="viewer-rediarize" onclick="rediarizeViewer()">Relancer la détection</button>
+      </div>
+      <p class="subtle">Le texte corrigé et les repères de temps sont conservés.</p>
+    </details>
+    <p id="viewer-diarize-status" role="status"></p>
+    <details class="viewer-tools" id="viewer-voice-review" hidden>
+      <summary>Vérifier les voix</summary>
+      <p id="viewer-voice-review-help" class="subtle"></p>
+      <details id="viewer-voice-references">
+        <summary>Confirmer des extraits de référence (facultatif)</summary>
+        <div id="viewer-reference-list"></div>
+      </details>
+      <button type="button" id="viewer-check-voices" onclick="checkVoices()">Comparer les voix</button>
+      <p id="viewer-voice-review-status" role="status"></p>
+      <div class="row" id="viewer-voice-suggestion" hidden>
+        <button type="button" id="viewer-play-candidate" onclick="playVoiceSuggestion('passage')">Écouter le passage</button>
+        <button type="button" onclick="playVoiceSuggestion('reference')">Écouter la référence</button>
+        <button type="button" class="primary" onclick="decideVoiceSuggestion(true)">Appliquer</button>
+        <button type="button" onclick="decideVoiceSuggestion(false)">Écarter</button>
+      </div>
+    </details>
+    <div id="viewer-body" aria-label="Passages de la transcription"></div>
+  </dialog>
 
-  <!-- Speaker naming modal -->
-  <div id="speaker-modal-overlay" style="display:none;">
-    <div id="speaker-modal">
-      <div class="modal-header">
-        <span class="modal-title">Nommer les locuteurs</span>
-        <button class="modal-close" onclick="closeModal()">×</button>
-      </div>
-      <div id="speaker-rows"></div>
-      <div class="modal-footer">
-        <button class="btn-modal-cancel" onclick="closeModal()">Ignorer</button>
-        <button class="btn-modal-save" onclick="saveNames()">Sauvegarder</button>
+  <dialog id="speaker-modal-overlay" aria-labelledby="speaker-title">
+    <div class="modal-header">
+      <div>
+        <h2 id="speaker-title">Nommer ou fusionner les voix</h2>
+        <p class="subtle">Écoutez un extrait avant de donner un nom ou de réunir deux voix.</p>
       </div>
     </div>
-  </div>
+    <div id="speaker-rows"></div>
+    <p id="speaker-error" role="alert"></p>
+    <p id="speaker-profile-status" class="subtle" role="status"></p>
+    <div class="modal-footer">
+      <button type="button" id="btn-recognize-in-viewer">Proposer les noms enregistrés</button>
+      <button type="button" onclick="closeModal()">Annuler</button>
+      <button type="button" class="primary" onclick="saveNames()">Appliquer</button>
+    </div>
+  </dialog>
 
-  <!-- Fixed console -->
-  <div id="console-bar">
-    <div class="console-header">
-      <span class="console-title">// <em>Activité IA</em> &nbsp;·&nbsp; temps réel</span>
-      <div class="console-actions">
-        <div class="console-status-dot" id="console-dot"></div>
-        <button class="btn-console-clear" onclick="document.getElementById('log-output').innerHTML='<div class=\'log-idle\'>en attente d\'une transcription...</div>'">clear</button>
-      </div>
+  <dialog id="voice-profiles-dialog" aria-labelledby="voice-profiles-title">
+    <div class="card-pad stack">
+      <h2 id="voice-profiles-title">Mes empreintes vocales</h2>
+      <p class="subtle">Ces empreintes restent dans ce navigateur. Pour en ajouter une, nommez une voix dans le lecteur, puis choisissez « Enregistrer l’empreinte ».</p>
+      <div class="stack" id="voice-profiles-list"></div>
+      <p class="subtle" id="voice-profiles-status" role="status"></p>
+      <form method="dialog"><button type="submit">Fermer</button></form>
     </div>
-    <div id="log-output">
-      <div class="log-idle">en attente d'une transcription...</div>
-    </div>
-  </div>
+  </dialog>
 
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="card-pad stack">
+      <h2 id="help-title">Utiliser LEX-IA</h2>
+      <div><h3>Transcrire</h3><p>Collez le lien d’une vidéo ou choisissez un fichier, puis lancez la transcription.</p></div>
+      <div><h3>Reconnaître les voix</h3><p>Pour un entretien à deux, cochez « Distinguer les personnes qui parlent » et indiquez un nombre exact de 2. Vous pourrez ajuster les voix dans le lecteur.</p></div>
+      <div><h3>Relire et exporter</h3><p>Dans le lecteur, cliquez sur un repère de temps pour écouter et sur le texte pour le corriger. Choisissez TXT pour un texte ou SRT pour des sous-titres.</p></div>
+      <div><h3>Conserver le résultat</h3><p>Enregistrez un brouillon pour reprendre vos corrections dans ce navigateur. L’audio préparé par le serveur expire après 24 heures.</p></div>
+      <div>
+        <h3>Module YouTube</h3>
+        <p>Version de yt-dlp <strong id="ytdlp-version" role="status">Vérification…</strong></p>
+        <p class="subtle">Le serveur vérifie les mises à jour au démarrage. Pour lancer une mise à jour manuelle, arrêtez le serveur et exécutez <code>update.bat</code>.</p>
+      </div>
+      <form method="dialog"><button type="submit">Fermer</button></form>
+    </div>
+  </dialog>
+
+  <script src="/clerk.js"></script>
   <script>
-    const btnSubmit     = document.getElementById('btn-submit');
-    const btnSubmitFile = document.getElementById('btn-submit-file');
+    const btnSubmit    = document.getElementById('btn-submit');
     const urlInput      = document.getElementById('url-input');
     const langSelect    = document.getElementById('lang-select');
-    const routingHint   = document.getElementById('routing-hint');
     const statusBar     = document.getElementById('status-bar');
     const statusText    = document.getElementById('status-text');
     const spinner       = document.getElementById('spinner');
@@ -609,7 +538,6 @@
     const resultCard    = document.getElementById('result-card');
     const resultTitle   = document.getElementById('result-title');
     const resultLang    = document.getElementById('result-lang');
-    const resultModel   = document.getElementById('result-model');
     const transcriptEl  = document.getElementById('transcript-output');
     const btnCopy          = document.getElementById('btn-copy');
     const btnDownload      = document.getElementById('btn-download');
@@ -625,31 +553,33 @@
     const uploadProgress= document.getElementById('upload-progress');
     const progressFill  = document.getElementById('progress-fill');
     const progressLabel = document.getElementById('progress-label');
+    const btnSubmitVideo = document.getElementById('btn-submit-video');
+    const videoCard      = document.getElementById('video-card');
+    const consoleBar     = document.getElementById('console-bar');
+    const resultFeedback = document.getElementById('result-feedback');
+    const resultExport   = document.getElementById('result-export-format');
+    const fileProblem    = document.getElementById('file-problem');
+    const clipOptions    = document.getElementById('clip-options');
+    const clipStart      = document.getElementById('clip-start');
+    const clipEnd        = document.getElementById('clip-end');
 
     let selectedFile = null;
-    let pollInterval = null;
-    let logInterval  = null;
+    let pollTimer = null;
+    let lastJobId = null;
     let lastLogCount = 0;
-    let _tpDuration  = null;   // total audio duration (s) for progress bar
-    let _tpStart     = null;   // wall-clock timestamp when transcribing began
+    let _tpDuration = null;
+    let transcriptDirty = false;
 
-    // ---- Tabs ----
-    function switchTab(tab) {
-      document.getElementById('tab-url').classList.toggle('active', tab === 'url');
-      document.getElementById('tab-file').classList.toggle('active', tab === 'file');
-      document.getElementById('panel-url').style.display  = tab === 'url'  ? '' : 'none';
-      document.getElementById('panel-file').style.display = tab === 'file' ? '' : 'none';
-    }
-
-    // ---- Routing hint ----
-    langSelect.addEventListener('change', () => {
-      const v = langSelect.value;
-      if (v === 'auto')
-        routingHint.innerHTML = '→ <span class="hl-canary">Canary-Qwen-2.5B</span> si anglais détecté, sinon <span class="hl-whisper">Whisper large-v3</span>';
-      else if (v === 'en')
-        routingHint.innerHTML = '→ <span class="hl-canary">Canary-Qwen-2.5B</span> (anglais forcé)';
-      else
-        routingHint.innerHTML = '→ <span class="hl-whisper">Whisper large-v3</span>';
+    document.getElementById('help-button').addEventListener('click', async () => {
+      const versionLabel = document.getElementById('ytdlp-version');
+      versionLabel.textContent = 'Vérification…';
+      document.getElementById('help-dialog').showModal();
+      try {
+        const info = await fetchJob('/health', { cache: 'no-store' });
+        versionLabel.textContent = info.ytdlp_version || 'indisponible';
+      } catch {
+        versionLabel.textContent = 'indisponible';
+      }
     });
 
     // ---- Drag & drop ----
@@ -657,41 +587,64 @@
     dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
     dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); const f = e.dataTransfer.files[0]; if (f) setFile(f); });
     fileInput.addEventListener('change', () => { if (fileInput.files[0]) setFile(fileInput.files[0]); });
+    urlInput.addEventListener('input', () => {
+      if (urlInput.value.trim()) clearFile();
+      resetClip();
+      updateSourceActions();
+    });
+
+    function updateSourceActions() {
+      const hasLink = !!urlInput.value.trim();
+      btnSubmitVideo.hidden = !hasLink;
+      document.getElementById('video-quality-tools').hidden = !hasLink;
+    }
 
     function setFile(f) {
+      if (f.size === 0 || f.size >= 512 * 1024 ** 2) {
+        clearFile();
+        fileProblem.textContent = f.size ? 'Ce fichier dépasse la limite. Choisissez un fichier plus petit.'
+          : 'Ce fichier est vide. Choisissez un autre fichier.';
+        return;
+      }
+      urlInput.value = '';
+      resetClip();
+      updateSourceActions();
       selectedFile = f;
+      fileProblem.textContent = '';
       dropFilename.textContent = f.name;
       dropFilesize.textContent = formatSize(f.size);
-      dropIdle.style.display = 'none';
-      dropSelected.style.display = '';
+      dropIdle.hidden = true;
+      dropSelected.hidden = false;
+      document.getElementById('btn-drop-clear').hidden = false;
       dropZone.classList.add('has-file');
-      btnTestGroup.style.display = 'flex';
+      btnTestGroup.hidden = false;
     }
-    function clearFile(e) {
-      e.stopPropagation();
+    function clearFile() {
       selectedFile = null; fileInput.value = '';
-      dropIdle.style.display = ''; dropSelected.style.display = 'none';
+      dropIdle.hidden = false;
+      dropSelected.hidden = true;
+      document.getElementById('btn-drop-clear').hidden = true;
       dropZone.classList.remove('has-file');
-      btnTestGroup.style.display = 'none';
+      btnTestGroup.hidden = true;
+      fileProblem.textContent = '';
     }
+    document.getElementById('btn-drop-clear').addEventListener('click', () => { clearFile(); resetClip(); fileInput.focus(); });
     function formatSize(b) { return b < 1048576 ? (b/1024).toFixed(1)+' Ko' : (b/1048576).toFixed(1)+' Mo'; }
 
     // ---- Console logs ----
-    function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-
     function appendLog(entry) {
       const line = document.createElement('div');
-      line.className = `log-line ${entry.level}`;
-      line.innerHTML = `<span class="log-ts">${entry.ts}</span><span class="log-msg">${escHtml(entry.msg)}</span>`;
+      line.className = 'log-line ' + entry.level;
+      const timestamp = document.createElement('span');
+      timestamp.className = 'log-ts';
+      timestamp.textContent = entry.ts;
+      const message = document.createElement('span');
+      message.className = 'log-msg';
+      message.textContent = entry.msg;
+      line.append(timestamp, message);
       logOutput.appendChild(line);
+      if (logOutput.childElementCount > 256) logOutput.firstElementChild.remove();
       logOutput.scrollTop = logOutput.scrollHeight;
-
-      // Update transcription progress bar from timestamped log lines
-      if (_tpDuration && (entry.level === 'segment' || entry.level === 'model' || entry.level === 'info')) {
-        // Matches "[Xs → Ys]" in both Whisper segments and Canary chunk logs
-        const m = entry.msg.match(/\[(\d+(?:\.\d+)?)\s*s\s*[→-]+\s*(\d+(?:\.\d+)?)\s*s\]/);
-        if (m) _tpUpdate(parseFloat(m[2]));
-      }
     }
 
     function _tpFmt(s) {
@@ -704,20 +657,41 @@
       document.getElementById('tp-fill').style.width = pct + '%';
       document.getElementById('tp-pct').textContent  = pct + '%';
       document.getElementById('tp-pos').textContent  = _tpFmt(posSecs) + ' / ' + _tpFmt(_tpDuration);
-      if (_tpStart && pct > 2) {
-        const elapsed = (Date.now() - _tpStart) / 1000;
-        const eta     = Math.max(0, Math.round(elapsed / (pct / 100) - elapsed));
-        document.getElementById('tp-label').textContent = 'Transcription — ETA ~' + _tpFmt(eta);
+    }
+
+    async function fetchJob(path, options = {}) {
+      let response;
+      try {
+        response = await fetch(path, { ...options, signal: AbortSignal.timeout(10000) });
+      } catch {
+        throw new Error('Connexion à LEX-IA interrompue. Vérifiez que le serveur est démarré, puis réessayez.');
       }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = response.status === 413 ? 'Le fichier est trop volumineux. Choisissez un fichier plus petit.'
+          : data.error || 'Le serveur n’a pas pu traiter la demande. Réessayez dans un instant.';
+        throw Object.assign(new Error(message), { status: response.status });
+      }
+      return data;
     }
 
     async function pollLogs(jobId) {
-      try {
-        const data = await fetch('/logs/' + jobId).then(r => r.json());
-        const logs = data.logs || [];
-        for (let i = lastLogCount; i < logs.length; i++) appendLog(logs[i]);
-        lastLogCount = logs.length;
-      } catch (_) {}
+      const data = await fetchJob('/logs/' + jobId + '?since=' + lastLogCount);
+      if (jobId !== lastJobId) return;
+      data.logs.forEach(appendLog);
+      lastLogCount = data.next;
+    }
+    consoleBar.addEventListener('toggle', () => {
+      if (consoleBar.open && lastJobId) pollLogs(lastJobId).catch(() => {});
+    });
+
+    function showError(message) {
+      setStatus('error');
+      setConsoleDot('error');
+      errorMsg.textContent = message;
+      errorMsg.classList.add('visible');
+      document.getElementById('transc-progress').classList.remove('visible');
+      setSubmitsDisabled(false);
     }
 
     function setConsoleDot(state) {
@@ -726,412 +700,1025 @@
 
     // ---- Status bar ----
     const LABELS = {
-      queued: '→ En file d\'attente...', downloading: '→ Téléchargement de l\'audio...',
-      uploading: '→ Envoi du fichier...', detecting: '→ Détection de la langue...',
-      transcribing: '→ Transcription en cours...', done: '✓ Transcription terminée', error: '✗ Erreur',
+      queued: 'Traitement en attente', downloading: 'Récupération de l’audio',
+      uploading: 'Envoi du fichier',
+      preparing: 'Préparation de l’audio', waiting_gpu: 'En attente de la machine',
+      transcribing: 'Transcription en cours', diarizing: 'Détection des voix',
+      done: 'Transcription terminée', error: 'Le traitement n’a pas abouti',
     };
-    function setStatus(state, extra = '') {
+    const VIDEO_LABELS = {
+      ...LABELS,
+      downloading: 'Téléchargement de la vidéo', merging: 'Assemblage de l’image et du son',
+      done: 'Vidéo prête à enregistrer',
+    };
+    function setStatus(state, extra = '', labels = LABELS) {
       statusBar.classList.add('visible');
-      statusText.textContent = LABELS[state] + (extra ? ' — ' + extra : '');
+      const label = (labels[state] || 'Traitement en cours') + (extra ? ' · ' + extra : '');
+      if (statusText.textContent !== label) statusText.textContent = label;
       const terminal = state === 'done' || state === 'error';
       spinner.style.display = terminal ? 'none' : 'block';
       statusDot.style.display = terminal ? 'block' : 'none';
       if (terminal) statusDot.className = 'status-dot ' + (state === 'done' ? 'success' : 'error');
     }
 
-    function stopPolling() { clearInterval(pollInterval); clearInterval(logInterval); }
+    function stopPolling() { clearTimeout(pollTimer); }
 
     function initJob() {
       stopPolling();
       lastLogCount = 0;
-      _tpDuration = null; _tpStart = null;
+      lastJobId = null;
+      _tpDuration = null;
       logOutput.innerHTML = '';
       setConsoleDot('active');
-      resultCard.classList.remove('visible');
       errorMsg.classList.remove('visible');
       const tp = document.getElementById('transc-progress');
       tp.classList.remove('visible');
       document.getElementById('tp-fill').style.width = '0%';
       document.getElementById('tp-pct').textContent  = '0%';
       document.getElementById('tp-pos').textContent  = '';
-      document.getElementById('tp-label').textContent = 'Transcription en cours...';
+      document.getElementById('tp-label').textContent = 'Audio parcouru';
     }
 
-    function startPolling(jobId) {
-      pollInterval = setInterval(async () => {
+    function setSubmitsDisabled(disabled) {
+      btnSubmit.disabled = disabled; btnSubmitVideo.disabled = disabled;
+      document.getElementById('btn-open-viewer').disabled = disabled;
+      document.getElementById('btn-resume-job').disabled = disabled;
+      document.getElementById('btn-open-draft').disabled = disabled;
+      btnTests.forEach(b => b.disabled = disabled);
+    }
+
+    function startPolling(jobId, { sourceUrl, promptNames, recognizeNames } = {}) {
+      lastJobId = jobId;
+      rememberJob(jobId, recognizeNames);
+      let failures = 0;
+      async function poll() {
         try {
-          const job = await fetch('/status/' + jobId).then(r => r.json());
-          setStatus(job.status, job.title || '');
-
-          // Activate progress bar when transcription starts and duration is known
-          if (job.status === 'transcribing' && job.duration_secs && !_tpDuration) {
-            _tpDuration = job.duration_secs;
-            _tpStart    = Date.now();
-            document.getElementById('transc-progress').classList.add('visible');
+          const job = await fetchJob('/status/' + jobId + '?summary=1');
+          const isVideo = job.kind === 'video';
+          setStatus(job.status, job.title || '', isVideo ? VIDEO_LABELS : LABELS);
+          if (consoleBar.open) {
+            try {
+              await pollLogs(jobId);
+            } catch {
+              // Le statut reste disponible si le journal échoue.
+            }
           }
-          // Mark complete at 100% when done
-          if (job.status === 'done' && _tpDuration) _tpUpdate(_tpDuration);
-
+          if (isVideo && job.progress) {
+            _videoProgressUpdate(job.progress, job.status);
+          } else if (job.status === 'transcribing' && job.duration_secs) {
+            if (!_tpDuration) {
+              _tpDuration = job.duration_secs;
+              document.getElementById('transc-progress').classList.add('visible');
+            }
+            if (job.processed_secs != null) _tpUpdate(job.processed_secs);
+          } else if (job.status === 'diarizing' || job.status === 'done') {
+            document.getElementById('transc-progress').classList.remove('visible');
+          }
+          if (job.status === 'error') {
+            forgetJob(jobId);
+            showError(job.error || 'Erreur inconnue.');
+            return;
+          }
           if (job.status === 'done') {
-            stopPolling(); await pollLogs(jobId);
+            const result = isVideo ? job : await fetchJob('/status/' + jobId);
+            if (_tpDuration) _tpUpdate(_tpDuration);
             setConsoleDot('done');
-            btnSubmit.disabled = false; btnSubmitFile.disabled = false;
-            btnTests.forEach(b => b.disabled = false);
-            showResult(job, jobId);
-          } else if (job.status === 'error') {
-            stopPolling(); await pollLogs(jobId);
-            setConsoleDot('error');
-            btnSubmit.disabled = false; btnSubmitFile.disabled = false;
-            btnTests.forEach(b => b.disabled = false);
-            errorMsg.textContent = job.error || 'Erreur inconnue';
-            errorMsg.classList.add('visible');
+            if (isVideo) showVideoResult(result, jobId, sourceUrl);
+            else await showResult(result, jobId, { promptNames, recognizeNames });
+            setSubmitsDisabled(false);
+            return;
           }
-        } catch (_) {}
-      }, 1500);
-      logInterval = setInterval(() => pollLogs(jobId), 800);
+          failures = 0;
+        } catch (error) {
+          if (error.status === 404 || ++failures >= 3) {
+            if (error.status === 404) forgetJob(jobId);
+            else { lastJobId = null; refreshRecoveryControls(); }
+            showError(error.status === 404 ? error.message : 'Le suivi a été interrompu. Vérifiez que LEX-IA est ouvert sur l’ordinateur qui effectue le traitement.');
+            return;
+          }
+        }
+        pollTimer = setTimeout(poll, 1200);
+      }
+      return poll();
     }
 
-    // ---- Submit URL ----
-    async function startFromUrl() {
-      const url = urlInput.value.trim();
-      if (!url) { urlInput.focus(); return; }
-      initJob();
-      btnSubmit.disabled = true;
-      setStatus('queued');
+    // ---- Video download ----
+    // Reuses the transcription progress bar; percent restarts for each stream (video, then audio)
+    function _videoProgressUpdate(p, status) {
+      document.getElementById('transc-progress').classList.add('visible');
+      const pct = Math.round(p.percent || 0);
+      document.getElementById('tp-fill').style.width = pct + '%';
+      document.getElementById('tp-pct').textContent  = pct + '%';
+      document.getElementById('tp-pos').textContent = status === 'downloading' && p.eta
+        ? 'Environ ' + _tpFmt(p.eta) + ' restantes' : '';
+      document.getElementById('tp-label').textContent =
+        status === 'merging' ? 'Assemblage de la vidéo'
+        : status === 'done' ? 'Téléchargement terminé'
+        : 'Téléchargement de la piste en cours';
+    }
+
+    function readLink(input) {
+      const value = input.value.trim();
       try {
-        const data = await fetch('/transcribe', {
+        const url = new URL(value);
+        if (url.protocol === 'https:' || url.protocol === 'http:') return value;
+      } catch {
+        // Le champ reste à corriger avant l'envoi.
+      }
+      showError(value ? 'Le lien est invalide. Copiez l’adresse complète de la vidéo.'
+        : 'Collez un lien ou choisissez un fichier pour continuer.');
+      input.focus();
+      return null;
+    }
+
+    function canReplaceTranscript() {
+      return !transcriptDirty || window.confirm(
+        'Cette transcription contient des corrections non enregistrées. Voulez-vous la remplacer ?'
+      );
+    }
+
+    async function startVideoDownload() {
+      if (btnSubmitVideo.disabled) return;
+      const url = readLink(urlInput);
+      if (!url) return;
+      initJob();
+      setSubmitsDisabled(true);
+      setStatus('queued', '', VIDEO_LABELS);
+      try {
+        const data = await fetchJob('/download-video', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url, language: langSelect.value, preprocess: document.getElementById('toggle-preprocess').checked, diarize: document.getElementById('toggle-diarize').checked }),
-        }).then(r => r.json());
-        if (data.error) throw new Error(data.error);
-        startPolling(data.job_id);
-      } catch (e) {
-        setStatus('error'); setConsoleDot('error');
-        errorMsg.textContent = e.message; errorMsg.classList.add('visible');
-        btnSubmit.disabled = false;
+          body: JSON.stringify({ url, quality: document.getElementById('video-quality').value }),
+        });
+        startPolling(data.job_id, { sourceUrl: url });
+      } catch (error) {
+        showError(error.message);
       }
     }
 
-    // ---- Submit File ----
-    async function startFromFile(testMode = 0) {
-      if (!selectedFile) { dropZone.style.borderColor = 'var(--error)'; setTimeout(() => dropZone.style.borderColor = '', 1000); return; }
+    function showVideoResult(job, jobId, url) {
+      document.getElementById('video-title').textContent = job.title || 'Vidéo';
+      document.getElementById('video-ext').textContent   = (job.video_ext || 'mp4').toUpperCase();
+      document.getElementById('video-size').textContent  = job.file_size_mb != null ? job.file_size_mb + ' Mo' : '';
+      document.getElementById('btn-video-save').href = '/download-video-file/' + jobId;
+      const reuse = document.getElementById('btn-video-transcribe');
+      reuse.hidden = !url;
+      reuse.onclick = () => {
+        if (urlInput.value !== url) {
+          urlInput.value = url;
+          clearFile();
+          resetClip();
+          updateSourceActions();
+        }
+        urlInput.focus();
+      };
+      videoCard.classList.add('visible');
+      document.getElementById('video-heading').focus();
+      videoCard.scrollIntoView({ block: 'start' });
+    }
+
+    const countMode = document.getElementById('speaker-count-mode');
+    const countInput = document.getElementById('speaker-count');
+    countMode.addEventListener('change', () => { countInput.hidden = !countMode.value; });
+
+    // Indiquer la langue fiabilise les passages courts : le dernier choix est repris.
+    const languageKey = 'lexia-language-v1';
+    const savedLanguage = localStorage.getItem(languageKey);
+    if ([...langSelect.options].some(option => option.value === savedLanguage)) langSelect.value = savedLanguage;
+    langSelect.addEventListener('change', () => localStorage.setItem(languageKey, langSelect.value));
+
+    function transcriptionOptions(testMode = 0) {
+      const diarize = document.getElementById('toggle-diarize').checked;
+      const options = {
+        language: langSelect.value,
+        preprocess: document.getElementById('toggle-preprocess').checked,
+        diarize,
+        test_mode: testMode,
+      };
+      if (diarize && countMode.value) {
+        if (!countInput.reportValidity()) return null;
+        options[countMode.value] = countInput.valueAsNumber;
+      }
+      if (!testMode && !readClipOptions(options)) return null;
+      return options;
+    }
+
+    function clipSeconds(value) {
+      const parts = value.trim().split(':');
+      const valid = parts.length === 1 ? /^\d{1,6}$/.test(parts[0]) : parts.length <= 3
+        && /^\d{1,2}$/.test(parts[0]) && parts.slice(1).every(part => /^[0-5]\d$/.test(part));
+      const seconds = parts.reduce((total, part) => total * 60 + Number(part), 0);
+      return valid && seconds <= 359999 ? seconds : NaN;
+    }
+
+    function clipRange() {
+      const start = clipStart.value.trim() ? clipSeconds(clipStart.value) : 0;
+      const end = clipEnd.value.trim() ? clipSeconds(clipEnd.value) : null;
+      return { start, end, valid: !Number.isNaN(start) && (end === null || (end > start && end - start <= 14400)) };
+    }
+
+    function readClipOptions(options) {
+      const { start, end, valid } = clipRange();
+      if (!valid) {
+        showError('Vérifiez les repères de l’extrait. La fin doit suivre le début et l’extrait peut durer jusqu’à 4 heures.');
+        clipOptions.open = true;
+        (Number.isNaN(start) ? clipStart : clipEnd).focus();
+        return false;
+      }
+      if (start) options.clip_start = start;
+      if (end !== null) options.clip_end = end;
+      return true;
+    }
+
+    function updateClipSelection() {
+      const { start, end, valid } = clipRange();
+      const clipped = !valid || !!start || end !== null;
+      document.getElementById('clip-selection').hidden = !clipped;
+      const label = !valid ? 'Repères à vérifier' : end === null ? `Extrait à partir de ${fmtTime(start)}`
+        : `Extrait de ${fmtTime(start)} à ${fmtTime(end)}`;
+      document.getElementById('clip-summary').textContent = clipped ? label : '';
+      btnSubmit.textContent = clipped ? 'Transcrire l’extrait' : 'Transcrire';
+      btnSubmitVideo.textContent = clipped ? 'Télécharger la vidéo entière' : 'Télécharger la vidéo';
+    }
+
+    function resetClip() {
+      clipStart.value = '';
+      clipEnd.value = '';
+      clipOptions.open = false;
+      updateClipSelection();
+    }
+    [clipStart, clipEnd].forEach(input => input.addEventListener('input', updateClipSelection));
+    document.getElementById('btn-clip-reset').addEventListener('click', () => { resetClip(); btnSubmit.focus(); });
+
+    function voiceOptions(diarize) {
+      return {
+        promptNames: diarize && document.getElementById('toggle-name-speakers').checked,
+        recognizeNames: diarize && document.getElementById('toggle-recognize-speakers').checked,
+      };
+    }
+
+    async function startFromUrl() {
+      if (btnSubmit.disabled) return;
+      const url = readLink(urlInput);
+      if (!url) return;
+      const options = transcriptionOptions();
+      if (!options || !canReplaceTranscript()) return;
+      const naming = voiceOptions(options.diarize);
       initJob();
-      btnSubmitFile.disabled = true;
-      btnTests.forEach(b => b.disabled = true);
+      setSubmitsDisabled(true);
+      setStatus('queued');
+      try {
+        const data = await fetchJob('/transcribe', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, ...options }),
+        });
+        startPolling(data.job_id, naming);
+      } catch (error) {
+        showError(error.message);
+      }
+    }
+
+    function startFromFile(testMode = 0) {
+      if (btnSubmit.disabled) return;
+      if (!selectedFile) {
+        fileProblem.textContent = 'Choisissez un fichier audio ou vidéo pour continuer.';
+        fileInput.focus();
+        return;
+      }
+      const options = transcriptionOptions(testMode);
+      if (!options || !canReplaceTranscript()) return;
+      const naming = voiceOptions(options.diarize);
+      initJob();
+      setSubmitsDisabled(true);
       setStatus('uploading');
       uploadProgress.classList.add('visible');
       progressFill.style.width = '0%';
+      progressLabel.textContent = 'Envoi en cours...';
 
       const formData = new FormData();
       formData.append('file', selectedFile);
-      formData.append('language', langSelect.value);
-      formData.append('preprocess', document.getElementById('toggle-preprocess').checked ? 'true' : 'false');
-      formData.append('diarize', document.getElementById('toggle-diarize').checked ? 'true' : 'false');
-      formData.append('test_mode', String(testMode));
+      Object.entries(options).forEach(([key, value]) => formData.append(key, String(value)));
 
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/transcribe-file');
+      xhr.timeout = 300000;
+      xhr.responseType = 'json';
       xhr.upload.addEventListener('progress', e => {
-        if (e.lengthComputable) {
-          const pct = Math.round(e.loaded / e.total * 100);
-          progressFill.style.width = pct + '%';
-          progressLabel.textContent = `Envoi : ${pct}% — ${formatSize(e.loaded)} / ${formatSize(e.total)}`;
-        }
+        if (!e.lengthComputable) return;
+        const pct = Math.round(e.loaded / e.total * 100);
+        progressFill.style.width = pct + '%';
+        progressLabel.textContent = 'Envoi : ' + pct + '%';
       });
       xhr.addEventListener('load', () => {
         uploadProgress.classList.remove('visible');
-        const data = JSON.parse(xhr.responseText);
-        if (data.error) {
-          setStatus('error'); setConsoleDot('error');
-          errorMsg.textContent = data.error; errorMsg.classList.add('visible');
-          btnSubmitFile.disabled = false; btnTests.forEach(b => b.disabled = false); return;
+        const data = xhr.response;
+        if (xhr.status < 200 || xhr.status >= 300 || !data?.job_id) {
+          const message = xhr.status === 413 ? 'Le fichier est trop volumineux. Choisissez un fichier plus petit.'
+            : data?.error || 'Le fichier n’a pas pu être envoyé. Réessayez.';
+          showError(message);
+          return;
         }
         setStatus('queued');
-        startPolling(data.job_id);
+        startPolling(data.job_id, naming);
       });
-      xhr.addEventListener('error', () => {
-        uploadProgress.classList.remove('visible');
-        setStatus('error'); setConsoleDot('error');
-        errorMsg.textContent = 'Erreur réseau lors de l\'envoi';
-        errorMsg.classList.add('visible');
-        btnSubmitFile.disabled = false; btnTests.forEach(b => b.disabled = false);
-      });
+      for (const event of ['error', 'timeout', 'abort']) {
+        xhr.addEventListener(event, () => {
+          uploadProgress.classList.remove('visible');
+          showError('Envoi du fichier interrompu.');
+        });
+      }
       xhr.send(formData);
     }
 
     // ---- Result ----
-    function showResult(job, jobId) {
-      resultTitle.textContent = job.title || 'Transcription';
-      resultLang.textContent = job.language ? job.language.toUpperCase() : '';
-      resultLang.style.display = job.language ? '' : 'none';
-      const isCanary = (job.model_used || '').includes('Canary');
-      resultModel.textContent = job.model_used || '';
-      resultModel.className = 'result-tag ' + (isCanary ? 'model-canary' : 'model-whisper');
-      document.getElementById('result-diarized').style.display = job.diarized ? '' : 'none';
-      const tmEl = document.getElementById('result-test-mode');
-      if (job.test_mode) {
-        tmEl.textContent = 'Test ' + (job.test_mode >= 60 ? '1min' : job.test_mode + 's');
-        tmEl.style.display = '';
-      } else {
-        tmEl.style.display = 'none';
+    async function showResult(job, jobId, { promptNames, recognizeNames, draft } = {}) {
+      let names = new Map(draft?.names);
+      let ambiguous = new Set(draft?.reviewVoiceIds);
+      let recognition = '';
+      if (job.diarized && recognizeNames) {
+        try {
+          ({ names, ambiguous } = await recognizedVoices(job, jobId));
+          recognition = recognitionMessage(names.size);
+        } catch (error) {
+          recognition = error.message;
+        }
       }
-      btnDownloadAudio.style.display = job.audio_available ? '' : 'none';
-      btnDownloadAudio.onclick = () => { window.location.href = '/download-audio/' + jobId; };
+      resultTitle.textContent = job.title || '';
+      const languages = new Intl.DisplayNames(['fr'], { type: 'language' });
+      resultLang.textContent = job.language ? languages.of(job.language) : '';
+      document.getElementById('result-duration').textContent = job.duration_secs ? fmtDuration(job.duration_secs) : '';
+      const tmEl = document.getElementById('result-test-mode');
+      const range = job.source_range;
+      tmEl.textContent = range ? `Extrait de ${fmtTime(range.start)} à ${fmtTime(range.end)} · repères depuis le début de l’extrait`
+        : job.test_mode ? 'Extrait de ' + fmtDuration(job.test_mode) : '';
+      btnDownloadAudio.hidden = !job.audio_available;
+      btnDownloadAudio.href = '/download-audio/' + jobId;
       const btnViewer = document.getElementById('btn-open-viewer');
-      btnViewer.style.display = job.audio_available ? '' : 'none';
       btnViewer.onclick = () => openViewer(job, jobId);
-      const btnSpeakers = document.getElementById('btn-open-speakers');
-      btnSpeakers.style.display = (job.diarized && job.speakers && job.speakers.length) ? '' : 'none';
-      btnSpeakers.onclick = () => showSpeakerModal(job, jobId);
 
-      // Reset speaker state for this new job
-      _speakerNames = {}; _speakerMerges = {}; _speakerCurrentLabel = {};
-      (job.speakers || []).forEach(sp => { _speakerCurrentLabel[sp.label] = sp.label; });
-
-      transcriptEl.value = job.transcript || '';
+      currentJob = job;
+      currentJobId = jobId;
+      currentVoiceJobId = draft ? draft.voiceJobId : jobId;
+      speakerNames = names;
+      speakerMerges = new Map(draft?.merges);
+      speakerUndo = null;
+      reviewVoiceIds = ambiguous;
+      reviewedPassages = new Set(draft?.reviewedPassages);
+      currentReview = null;
+      resetVoiceReview();
+      transcriptDirty = false;
+      resultFeedback.textContent = recognition;
+      document.getElementById('viewer-draft-status').textContent = '';
+      viewerNotice.textContent = '';
+      syncSpeakerResult();
 
       resultCard.classList.add('visible');
-      setTimeout(() => {
-        transcriptEl.style.height = 'auto';
-        transcriptEl.style.height = transcriptEl.scrollHeight + 'px';
-        const cardTop = resultCard.getBoundingClientRect().top + window.scrollY;
-        window.scrollTo({ top: cardTop - 16, behavior: 'smooth' });
-      }, 60);
+      document.getElementById('result-heading').focus();
+      resultCard.scrollIntoView({ block: 'start' });
 
-      if (job.diarized && document.getElementById('toggle-name-speakers').checked
-          && job.speakers && job.speakers.length) {
-        setTimeout(() => showSpeakerModal(job, jobId), 400);
+      if (job.diarized && promptNames && job.speakers?.length) {
+        showSpeakerModal(job, currentVoiceJobId);
       }
     }
 
     // ---- Events ----
-    // Resize textarea so it never goes below the console bar
-    function fitTextarea() {
-      const ta = document.getElementById('transcript-output');
-      if (!ta || !resultCard.classList.contains('visible')) return;
-      const consoleH = document.getElementById('console-bar').offsetHeight;
-      const taTop = ta.getBoundingClientRect().top;
-      const available = window.innerHeight - consoleH - taTop - 16;
-      ta.style.height = Math.max(120, available) + 'px';
-    }
-    window.addEventListener('resize', fitTextarea);
-
-    btnSubmit.addEventListener('click', startFromUrl);
-    btnSubmitFile.addEventListener('click', () => startFromFile(0));
+    document.getElementById('work-form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (selectedFile) startFromFile();
+      else startFromUrl();
+    });
+    btnSubmitVideo.addEventListener('click', startVideoDownload);
     btnTests.forEach(b => b.addEventListener('click', () => startFromFile(parseInt(b.dataset.secs, 10))));
-    urlInput.addEventListener('keydown', e => { if (e.key === 'Enter') startFromUrl(); });
+    window.addEventListener('beforeunload', event => {
+      if (transcriptDirty) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    });
 
     // ---- Diarize toggle: show/hide naming option ----
     document.getElementById('toggle-diarize').addEventListener('change', function() {
-      document.getElementById('row-name-speakers').style.display = this.checked ? '' : 'none';
-      if (!this.checked) document.getElementById('toggle-name-speakers').checked = false;
+      document.getElementById('row-name-speakers').hidden = !this.checked;
+      document.getElementById('row-recognize-speakers').hidden = !this.checked;
+      document.getElementById('speaker-count-options').hidden = !this.checked;
+      if (!this.checked) {
+        document.getElementById('toggle-name-speakers').checked = false;
+        document.getElementById('toggle-recognize-speakers').checked = false;
+      }
     });
 
     // ---- Speaker naming modal ----
-    let _modalJobId          = null;
-    let _activeAudio         = null;
-    // Persistent speaker state — survives modal close/reopen
-    let _speakerNames        = {};  // origLabel → custom name entered
-    let _speakerMerges       = {};  // origLabel → target origLabel
-    let _speakerCurrentLabel = {};  // origLabel → label currently in the transcript
+    let currentJob = null;
+    let currentJobId = null;
+    let currentVoiceJobId = null;
+    const speakerModal = document.getElementById('speaker-modal-overlay');
+    let _activeAudio = null;
+    let speakerNames = new Map();
+    let speakerMerges = new Map();
+    let speakerUndo = null;
+    let reviewVoiceIds = new Set();
+    let reviewedPassages = new Set();
+    let currentReview = null;
+    let acousticReview = { confirmed: new Set(), suggestions: [], uncertain: [], running: false, message: '' };
+    const voiceProfilesKey = 'lexia-voice-profiles-v1';
 
-    function showSpeakerModal(job, jobId) {
-      _modalJobId = jobId;
+    function loadVoiceProfiles() {
+      try {
+        const profiles = JSON.parse(localStorage.getItem(voiceProfilesKey) || '[]');
+        if (Array.isArray(profiles) && profiles.every(profile => typeof profile?.name === 'string'
+          && typeof profile.model === 'string' && Array.isArray(profile.samples))) return profiles;
+      } catch {
+        // Le traitement de la transcription continue si le stockage est indisponible.
+      }
+      throw new Error('Les empreintes sont indisponibles dans ce navigateur.');
+    }
+
+    function saveVoiceProfiles(profiles) {
+      try {
+        localStorage.setItem(voiceProfilesKey, JSON.stringify(profiles));
+      } catch {
+        throw new Error('Le navigateur n’a pas pu enregistrer les empreintes.');
+      }
+    }
+
+    function voiceNameKey(name) {
+      return name.trim().normalize('NFC').toLocaleLowerCase('fr');
+    }
+
+    function voiceScore(left, right) {
+      if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length || !left.length) return -1;
+      const score = left.reduce((sum, value, i) => sum + value * right[i], 0);
+      return Number.isFinite(score) ? score : -1;
+    }
+
+    function strongestNames(scores, minimum, margin) {
+      const proposals = new Map();
+      for (const [id, candidates] of scores) {
+        const [first, second] = candidates.sort((a, b) => b.score - a.score);
+        if (!first || first.score < minimum || (second && first.score - second.score < margin)) continue;
+        const group = proposals.get(first.name) || [];
+        group.push({ id, score: first.score });
+        proposals.set(first.name, group);
+      }
+      const names = new Map();
+      for (const [name, group] of proposals) {
+        const [first, second] = group.sort((a, b) => b.score - a.score);
+        if (!second || first.score - second.score >= margin) names.set(first.id, name);
+      }
+      return names;
+    }
+
+    async function recognizedVoices(job, jobId) {
+      const profiles = loadVoiceProfiles();
+      if (!profiles.length) return { names: new Map(), ambiguous: new Set() };
+      const { model, voices } = await fetchJob('/voice-signatures/' + jobId, { cache: 'no-store' });
+      const compatible = profiles.filter(profile => profile.model === model);
+      const scores = job.speakers.map(({ id }) => [id, compatible.map(profile => ({
+        name: profile.name,
+        score: Math.max(-1, ...profile.samples.map(sample => voiceScore(sample, voices?.[id]))),
+      }))]);
+      // Un rapprochement incertain garde le libellé anonyme.
+      const names = strongestNames(scores, 0.80, 0.10);
+      const ambiguous = new Set(scores.filter(([id, candidates]) => !names.has(id)
+        && candidates.some(candidate => candidate.score >= 0.72)).map(([id]) => id));
+      return { names, ambiguous };
+    }
+
+    function recognitionMessage(count) {
+      if (count === 0) return 'Aucune correspondance certaine avec les empreintes enregistrées.';
+      return count === 1 ? '1 nom proposé à partir des empreintes enregistrées.'
+        : `${count} noms proposés à partir des empreintes enregistrées.`;
+    }
+
+    function openVoiceProfiles() {
+      document.getElementById('voice-profiles-status').textContent = '';
+      renderVoiceProfiles();
+      document.getElementById('voice-profiles-dialog').showModal();
+    }
+
+    function renderVoiceProfiles() {
+      const list = document.getElementById('voice-profiles-list');
+      const notice = document.getElementById('voice-profiles-status');
+      list.replaceChildren();
+      try {
+        const profiles = loadVoiceProfiles();
+        if (!profiles.length) list.textContent = 'Aucune empreinte enregistrée.';
+        profiles.forEach(({ name, samples }) => {
+          const row = document.createElement('div');
+          row.className = 'speaker-row';
+          const label = document.createElement('span');
+          label.textContent = `${samples.length} ${samples.length === 1 ? 'référence' : 'références'} enregistrée${samples.length === 1 ? '' : 's'}`;
+          const actions = document.createElement('div');
+          actions.className = 'row';
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.maxLength = 100;
+          input.value = name;
+          input.setAttribute('aria-label', `Nom de l’empreinte ${name}`);
+          const rename = document.createElement('button');
+          rename.type = 'button';
+          rename.textContent = 'Renommer';
+          rename.addEventListener('click', () => updateVoiceProfile(name, input.value.trim()));
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.textContent = 'Supprimer';
+          remove.setAttribute('aria-label', `Supprimer l’empreinte ${name}`);
+          remove.addEventListener('click', () => {
+            if (window.confirm(`Supprimer l’empreinte de ${name} ?`)) updateVoiceProfile(name, null);
+          });
+          actions.append(input, rename, remove);
+          row.append(label, actions);
+          list.appendChild(row);
+        });
+      } catch (error) {
+        notice.textContent = error.message;
+      }
+    }
+
+    function updateVoiceProfile(name, nextName) {
+      const notice = document.getElementById('voice-profiles-status');
+      try {
+        const profiles = loadVoiceProfiles();
+        if (nextName !== null && (!nextName || nextName.length > 100 || profiles.some(profile =>
+          profile.name !== name && voiceNameKey(profile.name) === voiceNameKey(nextName)))) {
+          throw new Error('Choisissez un nom renseigné et distinct des autres empreintes.');
+        }
+        saveVoiceProfiles(nextName === null ? profiles.filter(profile => profile.name !== name)
+          : profiles.map(profile => profile.name === name ? { ...profile, name: nextName } : profile));
+        notice.textContent = nextName === null ? 'Empreinte supprimée.' : 'Empreinte renommée.';
+        renderVoiceProfiles();
+      } catch (error) {
+        notice.textContent = error.message;
+      }
+    }
+
+    async function enrollVoice(jobId, speakerId, input, button) {
+      const notice = document.getElementById('speaker-profile-status');
+      const name = input.value.trim();
+      if (!name) {
+        notice.textContent = 'Donnez un nom à la voix avant d’enregistrer son empreinte.';
+        input.focus();
+        return;
+      }
+      button.disabled = true;
+      notice.textContent = 'Enregistrement de l’empreinte…';
+      try {
+        const { model, voices } = await fetchJob('/voice-signatures/' + jobId, { cache: 'no-store' });
+        const vector = voices?.[speakerId];
+        if (!vector) throw new Error('Cette voix a trop peu de parole seule pour créer une empreinte. Essayez un extrait plus long.');
+        const profiles = loadVoiceProfiles();
+        const index = profiles.findIndex(profile => voiceNameKey(profile.name) === voiceNameKey(name));
+        const current = profiles[index];
+        const samples = current?.model === model ? current.samples : [];
+        if (samples.length && !samples.some(sample => voiceScore(sample, vector) >= 0.80)
+            && !window.confirm(`Cet extrait ressemble peu aux références de ${current.name}. L’ajouter quand même ?`)) {
+          notice.textContent = 'Empreinte précédente conservée.';
+          return;
+        }
+        const nextSamples = samples.some(sample => voiceScore(sample, vector) >= 0.9999)
+          ? samples : [...samples.slice(-2), vector];
+        const profile = { name: current?.name || name, model, samples: nextSamples };
+        if (index === -1) profiles.push(profile);
+        else profiles[index] = profile;
+        saveVoiceProfiles(profiles);
+        notice.textContent = `Empreinte de ${profile.name} enregistrée dans ce navigateur.`;
+      } catch (error) {
+        notice.textContent = error.message;
+      } finally {
+        button.disabled = input.disabled;
+      }
+    }
+
+    function resolvedSpeaker(id) {
+      while (speakerMerges.has(id)) id = speakerMerges.get(id);
+      return id ?? null;
+    }
+
+    function speakerLabel(segment) {
+      const id = resolvedSpeaker(segment.speaker_id);
+      return speakerNames.get(id) || currentJob.speakers.find(sp => sp.id === id)?.label
+        || segment.speaker;
+    }
+
+    function transcriptTimestamp(seconds) {
+      const centiseconds = Math.round(seconds * 100);
+      const minutes = String(Math.floor(centiseconds / 6000)).padStart(2, '0');
+      return minutes + ':' + (centiseconds % 6000 / 100).toFixed(2).padStart(5, '0');
+    }
+
+    // Passages avec les noms donnes aux voix, tels que le compte rendu et la page d'ecoute les montrent.
+    function clerkSegments() {
+      const simultaneous = currentJob.diarized
+        ? simultaneousIndexes(currentJob.segments, currentJob.diarization_overlaps) : new Set();
+      return currentJob.segments.map((segment, index) => ({
+        start: segment.start, end: segment.end, text: segment.text,
+        speaker: currentJob.diarized ? speakerLabel(segment) ?? null : null,
+        simultaneous: simultaneous.has(index),
+      }));
+    }
+
+    function editedTranscript() {
+      if (!currentJob.segments?.length) return currentJob.transcript || '';
+      return clerkTranscript(clerkSegments());
+    }
+
+    function syncSpeakerResult() {
+      const voices = new Set(currentJob.speakers.map(sp => resolvedSpeaker(sp.id))).size;
+      document.getElementById('result-diarized').textContent = currentJob.diarized
+        ? voices + (voices === 1 ? ' voix détectée' : ' voix détectées') : '';
+      transcriptEl.value = editedTranscript();
+      const warning = document.getElementById('result-warning');
+      warning.textContent = currentJob.diarization_warning || (!transcriptEl.value
+        ? 'Aucune parole à afficher. Vérifiez l’enregistrement et la langue choisie.' : '');
+      warning.hidden = !warning.textContent;
+      updateExportOptions(resultExport);
+    }
+
+    function rememberSpeakers() {
+      transcriptDirty = true;
+      speakerUndo = {
+        voiceJobId: currentVoiceJobId,
+        names: speakerNames, merges: speakerMerges,
+        diarized: currentJob.diarized, speakers: currentJob.speakers, warning: currentJob.diarization_warning,
+        options: currentJob.speaker_options, turns: currentJob.diarization_turns,
+        rawTurns: currentJob.diarization_raw_turns, overlaps: currentJob.diarization_overlaps,
+        reviewVoiceIds, reviewedPassages,
+        assignments: currentJob.segments.map(({ speaker, speaker_id }) => ({ speaker, speaker_id })),
+      };
+    }
+
+    function undoSpeakerChange() {
+      if (!speakerUndo) return;
+      saveViewerEdits();
+      const previous = speakerUndo;
+      speakerUndo = null;
+      if (currentVoiceJobId !== previous.voiceJobId) resetVoiceReview();
+      currentVoiceJobId = previous.voiceJobId;
+      speakerNames = previous.names;
+      speakerMerges = previous.merges;
+      reviewVoiceIds = previous.reviewVoiceIds;
+      reviewedPassages = previous.reviewedPassages;
+      currentReview = null;
+      Object.assign(currentJob, {
+        diarized: previous.diarized, speakers: previous.speakers, diarization_warning: previous.warning,
+        speaker_options: previous.options, diarization_turns: previous.turns,
+        diarization_raw_turns: previous.rawTurns, diarization_overlaps: previous.overlaps,
+      });
+      currentJob.segments.forEach((segment, i) => Object.assign(segment, previous.assignments[i]));
+      syncSpeakerResult();
+      renderViewerSegments();
+      viewerNotice.textContent = 'Dernière correction des voix annulée.';
+    }
+
+    function showSpeakerModal(job, jobId, focusSpeakerId) {
+      document.getElementById('speaker-error').textContent = '';
+      const profileNotice = document.getElementById('speaker-profile-status');
+      profileNotice.textContent = '';
       const speakers = job.speakers || [];
       const container = document.getElementById('speaker-rows');
       container.innerHTML = '';
+      let focusInput = null;
 
       speakers.forEach(sp => {
         const row = document.createElement('div');
         row.className = 'speaker-row';
         row.dataset.speakerId = sp.id;
-        row.dataset.label = sp.label;
 
         const mergeOptions = speakers
           .filter(o => o.id !== sp.id)
-          .map(o => `<option value="${escHtml(o.label)}">${escHtml(o.label)}</option>`)
-          .join('');
+          .map(o => new Option(o.label, o.id));
 
         row.innerHTML = `
           <div class="speaker-row-top">
-            <span class="speaker-label">${escHtml(sp.label)}</span>
-            <button class="btn-play-clip">▶ Ecouter</button>
+            <span class="speaker-label"></span>
+            <button type="button" class="btn-play-clip">Écouter l’extrait</button>
           </div>
-          <input class="speaker-name-input" type="text" placeholder="Entrer un nom..." autocomplete="off" />
+          <input class="speaker-name-input" type="text" placeholder="Nom ou rôle" maxlength="100" autocomplete="off" />
           <div class="speaker-merge-row">
-            <span class="speaker-merge-label">Meme personne que</span>
+            <span class="speaker-merge-label">Même personne que</span>
             <select class="speaker-merge-select">
-              <option value="">—</option>
-              ${mergeOptions}
+              <option value="">Aucune fusion</option>
             </select>
           </div>
-          <div class="speaker-excerpt">${escHtml(sp.excerpt || '—')}</div>
+          <div class="speaker-excerpt"></div>
+          <div class="row">
+            <button type="button" class="btn-enroll-voice">Enregistrer l’empreinte</button>
+            <button type="button" class="btn-voice-samples">Télécharger ses échantillons de voix</button>
+          </div>
         `;
         container.appendChild(row);
 
         // Wire play button without inline onclick (avoids quote-escaping issues)
-        row.querySelector('.btn-play-clip').addEventListener('click', function() {
+        const play = row.querySelector('.btn-play-clip');
+        play.hidden = !jobId;
+        play.addEventListener('click', function() {
           playClip(jobId, sp.id, this);
         });
 
         const sel = row.querySelector('.speaker-merge-select');
         const inp = row.querySelector('.speaker-name-input');
+        if (sp.id === focusSpeakerId) focusInput = inp;
+        const enroll = row.querySelector('.btn-enroll-voice');
+        inp.setAttribute('aria-label', 'Nom de ' + sp.label);
+        sel.setAttribute('aria-label', 'Fusionner ' + sp.label + ' avec');
 
-        // Pre-fill from persistent state (survives close/reopen)
-        if (_speakerNames[sp.label])  inp.value = _speakerNames[sp.label];
-        if (_speakerMerges[sp.label]) {
-          sel.value = _speakerMerges[sp.label];
-          inp.disabled = true;
-          inp.placeholder = '=> ' + _speakerMerges[sp.label];
-        }
+        sel.append(...mergeOptions);
+        row.querySelector('.speaker-label').textContent =
+          sp.label + (sp.speech_secs == null ? '' : ' · ' + fmtTime(sp.speech_secs) + ' de parole');
+        row.querySelector('.speaker-excerpt').textContent = sp.excerpt || '';
+        inp.value = speakerNames.get(sp.id) || '';
+        sel.value = speakerMerges.get(sp.id) || '';
+        inp.disabled = !!sel.value;
+        enroll.disabled = inp.disabled;
+        enroll.hidden = !jobId;
+        enroll.setAttribute('aria-label', 'Enregistrer l’empreinte de ' + sp.label);
+        enroll.addEventListener('click', () => enrollVoice(jobId, sp.id, inp, enroll));
+        const samples = row.querySelector('.btn-voice-samples');
+        samples.hidden = !jobId || !job.voice_samples_available;
+        samples.disabled = inp.disabled;
+        samples.addEventListener('click', () => downloadVoiceSamples(jobId, sp, inp, samples, profileNotice));
 
         // Dim name input when a merge target is selected
         sel.addEventListener('change', () => {
           inp.disabled = !!sel.value;
-          inp.placeholder = sel.value ? '=> ' + sel.value : 'Entrer un nom...';
-          if (!sel.value) inp.disabled = false;
+          enroll.disabled = inp.disabled;
+          samples.disabled = inp.disabled;
         });
       });
 
-      document.getElementById('speaker-modal-overlay').style.display = 'flex';
+      const recognize = document.getElementById('btn-recognize-in-viewer');
+      recognize.hidden = !jobId;
+      const suggest = async () => {
+        recognize.disabled = true;
+        try {
+          const { names, ambiguous } = await recognizedVoices(job, jobId);
+          if (!speakerModal.open || recognize.onclick !== suggest) return;
+          reviewVoiceIds = ambiguous;
+          let count = 0;
+          for (const row of container.querySelectorAll('.speaker-row')) {
+            const input = row.querySelector('.speaker-name-input');
+            const name = names.get(row.dataset.speakerId);
+            if (name && !input.disabled && !input.value.trim()) {
+              input.value = name;
+              count++;
+            }
+          }
+          profileNotice.textContent = count ? recognitionMessage(count) : 'Aucun nouveau nom proposé.';
+          if (viewerOverlay.open) refreshReview();
+        } catch (error) {
+          if (speakerModal.open && recognize.onclick === suggest) profileNotice.textContent = error.message;
+        } finally {
+          if (recognize.onclick === suggest) recognize.disabled = false;
+        }
+      };
+      recognize.disabled = false;
+      recognize.onclick = suggest;
+
+      if (viewerOverlay.open) viewerAudio.pause();
+      if (!speakerModal.open) speakerModal.showModal();
+      focusInput?.focus();
+    }
+
+    // Toutes les phrases ou la voix parle seule, avec leur texte, pour un clonage de voix ulterieur.
+    async function downloadVoiceSamples(jobId, speaker, input, button, notice) {
+      const merged = [...document.querySelectorAll('#speaker-rows .speaker-row')]
+        .filter(row => row.querySelector('.speaker-merge-select').value === speaker.id)
+        .map(row => row.dataset.speakerId);
+      const name = input.value.trim() || speaker.label;
+      const params = new URLSearchParams({ voices: [speaker.id, ...merged].join(','), name });
+      button.disabled = true;
+      notice.textContent = 'Préparation des échantillons de ' + name + '...';
+      try {
+        const response = await fetch('/voice-samples/' + jobId + '?' + params);
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error || 'Échantillons indisponibles.');
+        }
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'voix_' + (name.replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 60) || 'voix') + '.zip';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        notice.textContent = 'Échantillons de ' + name + ' téléchargés.';
+      } catch (error) {
+        notice.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
     }
 
     function closeModal() {
-      document.getElementById('speaker-modal-overlay').style.display = 'none';
+      speakerModal.close();
       if (_activeAudio) { _activeAudio.pause(); _activeAudio = null; }
     }
 
     function playClip(jobId, speakerId, btn) {
+      const wasPlaying = btn.classList.contains('playing');
       if (_activeAudio) { _activeAudio.pause(); _activeAudio = null; }
-      document.querySelectorAll('.btn-play-clip').forEach(b => { b.classList.remove('playing'); b.textContent = '▶ Ecouter'; });
-      const audio = new Audio('/speaker-audio/' + jobId + '/' + speakerId);
+      document.querySelectorAll('.btn-play-clip').forEach(b => { b.classList.remove('playing'); b.textContent = 'Écouter l’extrait'; });
+      if (wasPlaying) return;
+      const audio = new Audio('/speaker-audio/' + jobId + '/' + encodeURIComponent(speakerId));
       _activeAudio = audio;
-      btn.classList.add('playing'); btn.textContent = '⏹ Stopper';
-      audio.play();
-      audio.addEventListener('ended', () => { btn.classList.remove('playing'); btn.textContent = '▶ Ecouter'; _activeAudio = null; });
-      audio.addEventListener('error', () => { btn.classList.remove('playing'); btn.textContent = '✗ Erreur'; _activeAudio = null; });
+      btn.classList.add('playing'); btn.textContent = 'Arrêter l’écoute';
+      function finish(label) {
+        if (_activeAudio !== audio) return;
+        btn.classList.remove('playing');
+        btn.textContent = label;
+        _activeAudio = null;
+      }
+      audio.addEventListener('ended', () => finish('Écouter l’extrait'));
+      audio.play().catch(() => finish('Extrait indisponible'));
     }
 
     function saveNames() {
-      const rows = Array.from(document.querySelectorAll('.speaker-row'));
-
-      // 1. Persist current inputs into global state
-      rows.forEach(row => {
-        const label = row.dataset.label;
-        const inp   = row.querySelector('.speaker-name-input');
-        const sel   = row.querySelector('.speaker-merge-select');
-        _speakerNames[label]  = (inp && !inp.disabled) ? inp.value.trim() : '';
-        _speakerMerges[label] = sel ? sel.value : '';
-      });
-
-      // 2. Resolve final name for an original label, following merge chain (cycle-safe)
-      function resolve(label, visited = new Set()) {
-        if (visited.has(label)) return _speakerNames[label] || label;
-        const target = _speakerMerges[label];
-        if (target) { visited.add(label); return resolve(target, visited); }
-        return _speakerNames[label] || label;
+      const names = new Map();
+      const merges = new Map();
+      for (const row of document.querySelectorAll('#speaker-rows .speaker-row')) {
+        const id = row.dataset.speakerId;
+        const name = row.querySelector('.speaker-name-input').value.trim();
+        const target = row.querySelector('.speaker-merge-select').value;
+        if (name) names.set(id, name);
+        if (target) merges.set(id, target);
       }
 
-      // 3. Apply renames using the CURRENT label in the transcript (not the original),
-      //    so re-renames work correctly after a previous saveNames.
-      let text = transcriptEl.value;
-      rows.forEach(row => {
-        const origLabel = row.dataset.label;
-        const currLabel = _speakerCurrentLabel[origLabel] || origLabel;
-        const finalName = resolve(origLabel);
-        if (finalName === currLabel) return;
+      for (const id of merges.keys()) {
+        const visited = new Set();
+        let cursor = id;
+        while (merges.has(cursor)) {
+          if (visited.has(cursor)) {
+            document.getElementById('speaker-error').textContent = 'La fusion forme une boucle. Choisissez un autre locuteur.';
+            return;
+          }
+          visited.add(cursor);
+          cursor = merges.get(cursor);
+        }
+      }
 
-        text = text.split(currLabel).join(finalName);
-
-        // Update all speakers that shared the same current label (handles merged speakers)
-        Object.keys(_speakerCurrentLabel).forEach(k => {
-          if (_speakerCurrentLabel[k] === currLabel) _speakerCurrentLabel[k] = finalName;
-        });
-      });
-
-      transcriptEl.value = text;
-      transcriptEl.style.height = 'auto';
-      transcriptEl.style.height = transcriptEl.scrollHeight + 'px';
+      if (viewerOverlay.open) saveViewerEdits();
+      rememberSpeakers();
+      speakerNames = names;
+      speakerMerges = merges;
+      syncSpeakerResult();
       closeModal();
+      if (viewerOverlay.open) renderViewerSegments();
     }
 
-    // Close modal on overlay click (outside the card)
-    document.getElementById('speaker-modal-overlay').addEventListener('click', function(e) {
-      if (e.target === this) closeModal();
+    speakerModal.addEventListener('cancel', event => {
+      event.preventDefault();
+      closeModal();
     });
 
     // ---- Test diarize ----
     async function testDiarize() {
       const btn    = document.getElementById('btn-test-diarize');
       const result = document.getElementById('diarize-test-result');
-      btn.disabled = true; btn.textContent = '...';
-      result.style.cssText = 'display:block;font-family:var(--font-mono);font-size:11px;padding:8px 12px;border-radius:6px;margin-top:-8px;border:1px solid var(--border);color:var(--muted);background:rgba(255,255,255,0.02)';
-      result.textContent = 'Test en cours...';
+      btn.disabled = true;
+      result.textContent = 'Vérification en cours…';
       try {
-        const data = await fetch('/test-diarize').then(r => r.json());
-        if (data.ok) {
-          result.style.color = 'var(--success)'; result.style.borderColor = 'rgba(71,255,176,0.3)';
-          result.textContent = '✓ ' + data.message;
-        } else {
-          result.style.color = 'var(--error)'; result.style.borderColor = 'rgba(255,79,79,0.3)';
-          result.textContent = '✗ ' + (data.error || 'Erreur inconnue');
-        }
-      } catch (_) {
-        result.style.color = 'var(--error)';
-        result.textContent = '✗ Erreur réseau';
+        const response = await fetch('/test-diarize', { signal: AbortSignal.timeout(120000) });
+        const data = await response.json();
+        result.textContent = data.ok ? 'La détection des voix est prête.'
+          : data.error || 'La vérification a échoué. Réessayez.';
+      } catch {
+        result.textContent = 'La vérification n’a pas abouti. Vérifiez que LEX-IA est ouvert, puis réessayez.';
+      } finally {
+        btn.disabled = false;
       }
-      btn.disabled = false; btn.textContent = 'Tester';
     }
 
-    btnCopy.addEventListener('click', () => {
-      navigator.clipboard.writeText(transcriptEl.value).then(() => {
-        btnCopy.textContent = 'Copié !'; btnCopy.classList.add('copied');
-        setTimeout(() => { btnCopy.textContent = 'Copier'; btnCopy.classList.remove('copied'); }, 2000);
-      });
+    btnCopy.addEventListener('click', async () => {
+      try {
+        if (!navigator.clipboard) throw new Error('Presse-papiers indisponible');
+        await navigator.clipboard.writeText(transcriptEl.value);
+        transcriptDirty = false;
+        resultFeedback.textContent = 'Texte copié.';
+      } catch {
+        transcriptEl.focus();
+        transcriptEl.select();
+        resultFeedback.textContent = 'Le texte est sélectionné. Appuyez sur Ctrl+C pour le copier.';
+      }
     });
     btnDownload.addEventListener('click', () => {
-      const blob = new Blob([transcriptEl.value], { type: 'text/plain;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = (resultTitle.textContent || 'transcript').replace(/[^a-z0-9_\-]/gi, '_') + '.txt';
-      a.click(); URL.revokeObjectURL(a.href);
+      if (resultExport.value === 'html') {
+        exportPlayer(resultFeedback).catch(error => { resultFeedback.textContent = error.message; });
+        return;
+      }
+      try { downloadTranscript(resultExport.value); }
+      catch (error) { resultFeedback.textContent = error.message; }
     });
 
     // ---- Interactive viewer ----
     const viewerOverlay  = document.getElementById('viewer-overlay');
     const viewerAudio    = document.getElementById('viewer-audio');
-    const viewerPlayBtn  = document.getElementById('viewer-play-btn');
-    const viewerFill     = document.getElementById('viewer-progress-fill');
-    const viewerTime     = document.getElementById('viewer-time');
     const viewerBody     = document.getElementById('viewer-body');
-    let _viewerDiarized  = false;
-    let _viewerTitle     = '';
-    let _autoScrolling   = false;
+    const viewerFilter   = document.getElementById('viewer-speaker-filter');
+    const viewerMode     = document.getElementById('viewer-count-mode');
+    const viewerCount    = document.getElementById('viewer-count');
+    const viewerNotice   = document.getElementById('viewer-diarize-status');
+    const viewerExport   = document.getElementById('viewer-export-format');
+    viewerMode.addEventListener('change', () => { viewerCount.hidden = !viewerMode.value; });
+    viewerFilter.addEventListener('change', () => {
+      saveViewerEdits();
+      filterViewerRows();
+    });
+    let viewerJobId      = null;
+    let rediarizingJob   = null;
+    let activeRow       = null;
+    let passageEnd      = null;
 
     function fmtTime(s) {
       const m = Math.floor(s / 60), sec = Math.floor(s % 60);
       return m + ':' + String(sec).padStart(2, '0');
     }
 
-    function openViewer(job, jobId) {
-      _viewerDiarized = !!job.diarized;
-      _viewerTitle    = job.title || 'Transcription';
-      document.getElementById('viewer-title-text').innerHTML =
-        '// <em>' + escHtml(_viewerTitle) + '</em>';
+    function fmtDuration(value) {
+      const total = Math.round(value);
+      return [Math.floor(total / 3600) ? Math.floor(total / 3600) + ' h' : '',
+        Math.floor(total / 60) % 60 ? Math.floor(total / 60) % 60 + ' min' : '',
+        total % 60 || total < 60 ? total % 60 + ' s' : ''].filter(Boolean).join(' ');
+    }
 
+    function openViewer(job, jobId) {
+      passageEnd = null;
+      document.getElementById('viewer-title-text').textContent = job.title || 'Transcription';
+      document.getElementById('viewer-player').hidden = job.audio_available === false;
+      if (job.audio_available !== false && viewerJobId !== jobId) {
+        viewerAudio.src = '/download-audio/' + jobId;
+      }
+      viewerJobId = jobId;
+      viewerFilter.value = '';
+      const options = job.speaker_options || {};
+      viewerMode.value = ['num_speakers', 'max_speakers'].find(key => options[key]) || '';
+      viewerCount.value = options[viewerMode.value] || 2;
+      viewerCount.hidden = !viewerMode.value;
+      renderViewerSegments();
+      if (!viewerOverlay.open) viewerOverlay.showModal();
+    }
+
+    function refreshViewerControls() {
+      const options = currentJob.speakers.filter(sp => resolvedSpeaker(sp.id) === sp.id);
+      const previous = viewerFilter.value;
+      viewerFilter.replaceChildren(new Option('Tous les locuteurs', ''),
+        ...options.map(sp => new Option(speakerNames.get(sp.id) || sp.label, sp.id)));
+      viewerFilter.value = options.some(sp => sp.id === previous) ? previous : '';
+      viewerFilter.hidden = options.length === 0;
+      document.querySelector('label[for="viewer-speaker-filter"]').hidden = options.length === 0;
+      document.getElementById('viewer-next-speaker').hidden = !options.length || currentJob.audio_available === false;
+      document.getElementById('viewer-speaker-names').hidden = !currentJob.speakers.length;
+      document.getElementById('viewer-speaker-tools').hidden = !options.length && !speakerUndo;
+      document.getElementById('viewer-undo-speaker').hidden = !speakerUndo;
+      const overlaps = currentJob.diarization_overlaps || [];
+      document.getElementById('viewer-overlap-tools').hidden = !overlaps.length;
+      document.getElementById('viewer-overlap-label').textContent = `Paroles simultanées détectées (${overlaps.length})`;
+      const overlapSelect = document.getElementById('viewer-overlap-select');
+      overlapSelect.replaceChildren();
+      overlaps.forEach(({ start, end }, index) =>
+        overlapSelect.append(new Option(`${transcriptTimestamp(start)} à ${transcriptTimestamp(end)}`, index)));
+      document.getElementById('viewer-overlap-play').hidden = currentJob.audio_available === false;
+      document.getElementById('viewer-diarize-tools').hidden = !currentJob.rediarize_available;
+      document.getElementById('viewer-diarize-label').textContent = currentJob.diarized
+        ? 'Ajuster la détection des voix' : 'Détecter les voix';
+      document.getElementById('viewer-rediarize').textContent = currentJob.diarized
+        ? 'Relancer la détection' : 'Détecter les voix';
+      document.getElementById('viewer-rediarize').disabled = rediarizingJob === currentJob;
+      refreshReview();
+      refreshVoiceReview(options);
+      updateExportOptions(viewerExport);
+      filterViewerRows();
+      return options;
+    }
+
+    function updateExportOptions(select) {
+      const hasTimings = currentJob.segments.some(seg => seg.end > seg.start);
+      const playerReady = hasTimings && !!currentJob.audio_available;
+      for (const option of select.options) {
+        if (option.value === 'srt' || option.value === 'vtt') option.disabled = !hasTimings;
+        if (option.value === 'html') option.disabled = !playerReady;
+      }
+      if (!hasTimings && ['srt', 'vtt'].includes(select.value)) select.value = 'txt';
+      if (!playerReady && select.value === 'html') select.value = 'txt';
+    }
+
+    function renderViewerSegments() {
+      const job = currentJob;
+      const scrollTop = viewerBody.scrollTop;
+      activeRow = null;
       viewerBody.innerHTML = '';
+      const speakers = refreshViewerControls();
 
       const segs = job.segments || [];
       if (segs.length === 0) {
-        // Canary fallback — no timestamps
         const notice = document.createElement('div');
         notice.id = 'viewer-no-ts';
-        notice.textContent = 'Timestamps non disponibles pour ce modele (Canary). Le texte reste editable.';
+        notice.textContent = 'Aucun passage horodaté. Les exports texte et JSON restent disponibles.';
         viewerBody.appendChild(notice);
         const pre = document.createElement('div');
         pre.id = 'viewer-fallback';
-        pre.contentEditable = 'true';
+        pre.contentEditable = 'plaintext-only';
+        pre.setAttribute('role', 'textbox');
+        pre.setAttribute('aria-label', 'Texte à corriger');
         pre.textContent = job.transcript || '';
+        pre.addEventListener('input', () => { transcriptDirty = true; });
         viewerBody.appendChild(pre);
       } else {
         segs.forEach((seg, idx) => {
@@ -1140,141 +1727,686 @@
           div.dataset.start = seg.start;
           div.dataset.end   = seg.end;
           div.dataset.idx   = idx;
-          div.addEventListener('click', function(e) {
-            if (window.getSelection().toString()) return; // don't seek when selecting text
-            seekAndPlay(this);
-          });
 
           const meta = document.createElement('div');
           meta.className = 'vseg-meta';
 
-          const timeSpan = document.createElement('span');
+          const timeSpan = document.createElement('button');
+          timeSpan.type = 'button';
           timeSpan.className = 'vseg-time';
           timeSpan.textContent = fmtTime(seg.start);
+          timeSpan.setAttribute('aria-label', 'Écouter à ' + fmtDuration(seg.start));
+          timeSpan.disabled = job.audio_available === false;
+          timeSpan.addEventListener('click', event => {
+            event.stopPropagation();
+            seekAndPlay(seg.start);
+          });
           meta.appendChild(timeSpan);
 
-          if (seg.speaker) {
-            const spSpan = document.createElement('span');
-            spSpan.className = 'vseg-speaker';
-            spSpan.textContent = _speakerCurrentLabel[seg.speaker] || seg.speaker;
-            meta.appendChild(spSpan);
+          if (speakers.length) {
+            const select = document.createElement('select');
+            select.setAttribute('aria-label', 'Locuteur du passage à ' + fmtTime(seg.start));
+            select.append(new Option('Inconnu', ''),
+              ...speakers.map(sp => new Option(speakerNames.get(sp.id) || sp.label, sp.id)));
+            select.value = resolvedSpeaker(seg.speaker_id) || '';
+            select.addEventListener('click', event => event.stopPropagation());
+            select.addEventListener('change', () => {
+              saveViewerEdits();
+              rememberSpeakers();
+              seg.speaker_id = select.value || null;
+              seg.speaker = speakers.find(sp => sp.id === seg.speaker_id)?.label || 'Inconnu';
+              syncSpeakerResult();
+              filterViewerRows();
+              document.getElementById('viewer-undo-speaker').hidden = false;
+            });
+            meta.appendChild(select);
           }
 
           const textDiv = document.createElement('div');
           textDiv.className = 'vseg-text';
-          textDiv.contentEditable = 'true';
+          textDiv.contentEditable = 'plaintext-only';
+          textDiv.setAttribute('role', 'textbox');
+          textDiv.setAttribute('aria-label', 'Corriger le passage à ' + fmtDuration(seg.start));
           textDiv.textContent = seg.text;
-          // prevent click-to-seek while editing
-          textDiv.addEventListener('click', e => e.stopPropagation());
+          textDiv.addEventListener('input', () => {
+            seg.text = textDiv.innerText.trim();
+            transcriptDirty = true;
+          });
 
           div.appendChild(meta);
           div.appendChild(textDiv);
           viewerBody.appendChild(div);
         });
       }
-
-      // Wire audio
-      viewerAudio.src = '/download-audio/' + jobId;
-      viewerAudio.currentTime = 0;
-      viewerPlayBtn.textContent = '▶';
-
-      viewerOverlay.style.display = 'flex';
+      filterViewerRows();
+      viewerBody.scrollTop = scrollTop;
     }
 
-    function seekAndPlay(segEl) {
-      const start = parseFloat(segEl.dataset.start);
-      if (!isNaN(start)) {
-        viewerAudio.currentTime = start;
-        viewerAudio.play();
-        viewerPlayBtn.textContent = '⏸';
+    function filterViewerRows() {
+      const speaker = viewerFilter.value;
+      viewerBody.querySelectorAll('.vseg').forEach(row => {
+        const segment = currentJob.segments[Number(row.dataset.idx)];
+        row.hidden = !!speaker && resolvedSpeaker(segment.speaker_id) !== speaker;
+      });
+    }
+
+    function playNextPassage() {
+      const rows = Array.from(viewerBody.querySelectorAll('.vseg')).filter(row => !row.hidden);
+      const row = rows.find(row => Number(row.dataset.end) > viewerAudio.currentTime + 0.1) || rows[0];
+      if (row) {
+        seekAndPlay(Number(row.dataset.start), Number(row.dataset.end));
+        row.scrollIntoView({ block: 'nearest' });
       }
     }
 
-    function togglePlay() {
-      if (viewerAudio.paused) {
-        viewerAudio.play();
-        viewerPlayBtn.textContent = '⏸';
+    function playOverlap() {
+      const select = document.getElementById('viewer-overlap-select');
+      const overlap = currentJob.diarization_overlaps?.[select.value];
+      if (overlap) seekAndPlay(overlap.start, overlap.end);
+    }
+
+    function reviewPassages() {
+      const overlaps = (currentJob.diarization_overlaps || []).map(({ start, end }) => ({
+        key: `overlap:${start}:${end}`, start, end, reason: 'Paroles simultanées',
+      }));
+      const voices = currentJob.speakers.filter(({ id }) => reviewVoiceIds.has(id)
+        && !speakerMerges.has(id) && !speakerNames.has(id)).map(speaker => ({
+        key: 'voice:' + speaker.id, start: speaker.clip_start, end: speaker.clip_end,
+        reason: `${speaker.label} à confirmer`, speakerId: speaker.id,
+      }));
+      const uncertain = acousticReview.uncertain.filter(voiceSuggestionApplies).map(item => ({
+        key: `acoustic:${currentVoiceJobId}:${item.index}:${item.from}`,
+        start: currentJob.segments[item.index].start, end: currentJob.segments[item.index].end,
+        reason: 'Attribution de voix incertaine',
+      }));
+      return [...overlaps, ...voices, ...uncertain].filter(({ start, end }) => Number.isFinite(start) && end > start)
+        .sort((a, b) => a.start - b.start);
+    }
+
+    function refreshReview() {
+      const passages = reviewPassages();
+      const pending = passages.filter(({ key }) => !reviewedPassages.has(key));
+      const index = pending.findIndex(({ key }) => key === currentReview);
+      document.getElementById('viewer-review-tools').hidden = !passages.length;
+      document.getElementById('viewer-next-review').hidden = !pending.length;
+      document.getElementById('viewer-mark-reviewed').hidden = index < 0;
+      document.getElementById('viewer-name-review').hidden = !pending[index]?.speakerId;
+      document.getElementById('viewer-review-status').textContent = index >= 0
+        ? `${index + 1}/${pending.length} · ${pending[index].reason} à ${fmtTime(pending[index].start)}`
+        : pending.length ? `${pending.length} ${pending.length === 1 ? 'passage' : 'passages'} à vérifier`
+          : 'Tous les passages signalés ont été vérifiés.';
+      return pending;
+    }
+
+    function playNextReview() {
+      const pending = refreshReview();
+      if (!pending.length) return;
+      const index = pending.findIndex(({ key }) => key === currentReview);
+      const next = pending[(index + 1) % pending.length];
+      currentReview = next.key;
+      saveViewerEdits();
+      viewerFilter.value = '';
+      filterViewerRows();
+      Array.from(viewerBody.querySelectorAll('.vseg')).find(row =>
+        Number(row.dataset.end) > next.start && Number(row.dataset.start) < next.end
+      )?.scrollIntoView({ block: 'nearest' });
+      seekAndPlay(next.start, next.end);
+      refreshReview();
+    }
+
+    document.getElementById('viewer-next-review').addEventListener('click', playNextReview);
+    document.getElementById('viewer-name-review').addEventListener('click', () => {
+      const speakerId = reviewPassages().find(({ key }) => key === currentReview)?.speakerId;
+      if (speakerId) showSpeakerModal(currentJob, currentVoiceJobId, speakerId);
+    });
+    document.getElementById('viewer-mark-reviewed').addEventListener('click', () => {
+      if (currentReview) reviewedPassages.add(currentReview);
+      currentReview = null;
+      refreshReview();
+      const next = document.getElementById('viewer-next-review');
+      if (!next.hidden) next.focus();
+    });
+
+    function resetVoiceReview() {
+      acousticReview = { confirmed: new Set(), suggestions: [], uncertain: [], running: false, message: '' };
+      document.getElementById('viewer-voice-review').open = false;
+      document.getElementById('viewer-voice-references').open = false;
+    }
+
+    function voiceSuggestionApplies(item) {
+      if (speakerMerges.has(item.from) || speakerMerges.has(item.to)) return false;
+      if (item.kind === 'merge') {
+        const first = speakerNames.get(item.from);
+        const second = speakerNames.get(item.to);
+        return !first || !second || first === second;
+      }
+      const segment = currentJob.segments[item.index];
+      return segment && (segment.speaker_id ?? null) === item.from;
+    }
+
+    function refreshVoiceReview(options) {
+      const panel = document.getElementById('viewer-voice-review');
+      panel.hidden = !currentJob.rediarize_available || !currentJob.audio_available || !currentJob.diarized;
+      if (panel.hidden) return;
+      const comparable = options.length >= 2;
+      document.getElementById('viewer-voice-review-help').textContent = comparable
+        ? 'Compare les passages aux extraits les plus clairs de cet enregistrement.'
+        : 'Une seule voix est affichée. Si vous entendez plusieurs personnes, ajustez la détection des voix.';
+      const refs = document.getElementById('viewer-voice-references');
+      const clean = options.filter(sp => sp.clip_end - sp.clip_start >= 2);
+      refs.hidden = !comparable || !clean.length;
+      const list = document.getElementById('viewer-reference-list');
+      list.replaceChildren(...clean.map(sp => {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const play = document.createElement('button');
+        play.type = 'button';
+        play.textContent = `Écouter ${speakerLabel({ speaker_id: sp.id })}`;
+        play.onclick = () => seekAndPlay(sp.clip_start, sp.clip_end);
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = acousticReview.confirmed.has(sp.id);
+        checkbox.disabled = acousticReview.running;
+        checkbox.onchange = () => checkbox.checked
+          ? acousticReview.confirmed.add(sp.id) : acousticReview.confirmed.delete(sp.id);
+        label.append(checkbox, ' Voix seule et bien attribuée');
+        checkbox.setAttribute('aria-label', `${speakerLabel({ speaker_id: sp.id })} seule et bien attribuée`);
+        row.append(play, label);
+        return row;
+      }));
+      const button = document.getElementById('viewer-check-voices');
+      button.hidden = !comparable;
+      button.disabled = acousticReview.running;
+      refreshVoiceSuggestion();
+    }
+
+    function refreshVoiceSuggestion() {
+      const state = acousticReview;
+      const item = state.suggestions.find(voiceSuggestionApplies);
+      const status = document.getElementById('viewer-voice-review-status');
+      document.getElementById('viewer-voice-suggestion').hidden = !item;
+      if (!item) {
+        status.textContent = state.message;
+        return;
+      }
+      const to = speakerLabel({ speaker_id: item.to });
+      const from = speakerLabel({ speaker_id: item.from }) || 'Voix indéterminée';
+      status.textContent = item.kind === 'merge' ? `Fusion proposée · ${from} et ${to}`
+        : `À ${fmtTime(item.passage.start)} · attribuer à ${to} (actuellement ${from})`;
+    }
+
+    async function checkVoices() {
+      const state = acousticReview;
+      if (state.running) return;
+      const options = () => currentJob.speakers.filter(sp => !speakerMerges.has(sp.id));
+      state.running = true;
+      state.suggestions = [];
+      state.uncertain = [];
+      refreshReview();
+      state.message = 'Comparaison des voix en cours…';
+      refreshVoiceReview(options());
+      try {
+        const { job_id: id } = await fetchJob('/review-voices/' + viewerJobId, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ analysis_id: currentVoiceJobId, confirmed: [...state.confirmed] }),
+        });
+        while (acousticReview === state) {
+          const summary = await fetchJob('/status/' + id + '?summary=1');
+          if (summary.status === 'error') throw new Error(summary.error);
+          if (summary.status === 'done') {
+            const { voice_review: result } = await fetchJob('/status/' + id);
+            if (acousticReview !== state) return;
+            state.suggestions = result.suggestions.filter(voiceSuggestionApplies);
+            state.uncertain = result.uncertain_passages || [];
+            state.message = result.reference_speakers.length < currentJob.speakers.length
+              ? 'Certaines voix manquent de références fiables. Écoutez et confirmez les extraits clairs, puis relancez la comparaison.'
+              : result.checked_passages === 0 ? 'Aucun passage ne dispose de références indépendantes suffisantes.'
+                : `${result.checked_passages} ${result.checked_passages === 1 ? 'passage comparé' : 'passages comparés'}.`
+                  + (state.uncertain.length ? ' Les attributions incertaines sont signalées dans le lecteur.' : ' Aucune autre correction proposée.');
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 1200));
+        }
+      } catch (error) {
+        state.message = error.message;
+      } finally {
+        state.running = false;
+        if (acousticReview === state) {
+          refreshReview();
+          refreshVoiceReview(options());
+        }
+      }
+    }
+
+    function playVoiceSuggestion(key) {
+      const clip = acousticReview.suggestions.find(voiceSuggestionApplies)?.[key];
+      if (clip) seekAndPlay(clip.start, clip.end);
+    }
+
+    function decideVoiceSuggestion(accept) {
+      const state = acousticReview;
+      const item = state.suggestions.find(voiceSuggestionApplies);
+      if (!item) return;
+      state.suggestions = state.suggestions.filter(candidate => candidate !== item);
+      if (!accept) {
+        refreshVoiceSuggestion();
+        if (document.getElementById('viewer-voice-suggestion').hidden) {
+          document.getElementById('viewer-check-voices').focus();
+        }
+        return;
+      }
+      saveViewerEdits();
+      rememberSpeakers();
+      if (item.kind === 'merge') {
+        const [from, to] = speakerNames.has(item.from) ? [item.to, item.from] : [item.from, item.to];
+        speakerMerges = new Map(speakerMerges).set(from, to);
+        state.suggestions = state.suggestions.filter(candidate =>
+          ![item.from, item.to].includes(candidate.from) && ![item.from, item.to].includes(candidate.to));
       } else {
-        viewerAudio.pause();
-        viewerPlayBtn.textContent = '▶';
+        const segment = currentJob.segments[item.index];
+        segment.speaker_id = item.to;
+        segment.speaker = currentJob.speakers.find(sp => sp.id === item.to).label;
+      }
+      if (!state.suggestions.some(voiceSuggestionApplies)) state.message = 'Correction appliquée. Vous pouvez l’annuler.';
+      syncSpeakerResult();
+      renderViewerSegments();
+      const next = document.getElementById('viewer-voice-suggestion').hidden
+        ? 'viewer-undo-speaker' : 'viewer-play-candidate';
+      document.getElementById(next).focus();
+    }
+
+    function carriedSpeakerNames(segments, signatures) {
+      const previousSeconds = new Map();
+      const currentSeconds = new Map();
+      const matches = new Map();
+      currentJob.segments.forEach((segment, index) => {
+        const oldId = resolvedSpeaker(segment.speaker_id);
+        const name = speakerNames.get(oldId);
+        const newId = segments[index].speaker_id;
+        const duration = Math.max(0, segment.end - segment.start);
+        if (name) previousSeconds.set(name, (previousSeconds.get(name) || 0) + duration);
+        if (newId) currentSeconds.set(newId, (currentSeconds.get(newId) || 0) + duration);
+        if (!name || !newId || !duration) return;
+        const byName = matches.get(newId) || new Map();
+        const match = byName.get(name) || { seconds: 0, voiceIds: new Set() };
+        match.seconds += duration;
+        match.voiceIds.add(oldId);
+        match.voiceIds.add(segment.speaker_id);
+        byName.set(name, match);
+        matches.set(newId, byName);
+      });
+      const scores = Array.from(matches, ([id, byName]) => [id, Array.from(byName, ([name, match]) => {
+        const [before, after] = signatures || [];
+        const currentVector = after?.voices?.[id];
+        const comparable = before?.model && before.model === after?.model && currentVector
+          ? Array.from(match.voiceIds, voiceId => before.voices?.[voiceId]).filter(Boolean) : [];
+        const voiceAgrees = !comparable.length || comparable.some(vector => voiceScore(vector, currentVector) >= 0.75);
+        const score = voiceAgrees ? match.seconds / Math.max(previousSeconds.get(name), currentSeconds.get(id)) : 0;
+        return { name, score };
+      })]);
+      return strongestNames(scores, 0.75, 0.15);
+    }
+
+    function applyRediarization(result, voiceJobId, signatures) {
+      if (result.segments.length !== currentJob.segments.length || result.segments.some((segment, i) =>
+        segment.start !== currentJob.segments[i].start || segment.end !== currentJob.segments[i].end
+      )) throw new Error('Les passages ne correspondent plus au résultat d’origine.');
+
+      const names = carriedSpeakerNames(result.segments, signatures);
+      rememberSpeakers();
+      currentJob.segments.forEach((segment, i) => {
+        segment.speaker_id = result.segments[i].speaker_id;
+        segment.speaker = result.segments[i].speaker;
+      });
+      Object.assign(currentJob, {
+        diarized: true, speakers: result.speakers, diarization_warning: null,
+        voice_samples_available: result.voice_samples_available,
+        speaker_options: result.speaker_options, diarization_turns: result.diarization_turns,
+        diarization_raw_turns: result.diarization_raw_turns, diarization_overlaps: result.diarization_overlaps,
+      });
+      currentVoiceJobId = voiceJobId;
+      resetVoiceReview();
+      speakerNames = names;
+      speakerMerges = new Map();
+      reviewVoiceIds = new Set();
+      reviewedPassages = new Set();
+      currentReview = null;
+      syncSpeakerResult();
+    }
+
+    async function rediarizeViewer() {
+      const original = currentJob;
+      if (rediarizingJob === original || !original.rediarize_available) return;
+      const key = viewerMode.value;
+      if (key && !viewerCount.reportValidity()) return;
+      const body = key ? { [key]: viewerCount.valueAsNumber } : {};
+      rediarizingJob = original;
+      const button = document.getElementById('viewer-rediarize');
+      button.disabled = true;
+      viewerNotice.textContent = 'Détection des voix en attente…';
+      try {
+        const { job_id: id } = await fetchJob('/rediarize/' + viewerJobId, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        while (currentJob === original) {
+          const summary = await fetchJob('/status/' + id + '?summary=1');
+          if (currentJob !== original) return;
+          if (summary.status === 'error') throw new Error(summary.error);
+          if (summary.status === 'done') {
+            const result = await fetchJob('/status/' + id);
+            if (currentJob !== original) return;
+            const previousVoiceJob = currentVoiceJobId;
+            const signatures = speakerNames.size ? await Promise.all([previousVoiceJob, id].map(voiceJob =>
+              fetchJob('/voice-signatures/' + voiceJob, { cache: 'no-store' })
+            )).catch(() => null) : null;
+            if (currentJob !== original) return;
+            if (viewerOverlay.open) saveViewerEdits();
+            applyRediarization(result, id, previousVoiceJob === currentVoiceJobId ? signatures : null);
+            if (viewerOverlay.open) renderViewerSegments();
+            const count = result.speakers.length;
+            viewerNotice.textContent = count + (count === 1 ? ' voix détectée.' : ' voix détectées.')
+              + ' Vous pouvez annuler cette modification.';
+            return;
+          }
+          if (summary.status === 'diarizing') viewerNotice.textContent = 'Analyse des voix en cours…';
+          await new Promise(resolve => setTimeout(resolve, 1200));
+        }
+      } catch (error) {
+        if (currentJob === original) viewerNotice.textContent = error.message;
+      } finally {
+        if (rediarizingJob === original) rediarizingJob = null;
+        if (currentJob === original) button.disabled = false;
       }
     }
 
-    function seekFromClick(e) {
-      const track = document.getElementById('viewer-progress-track');
-      const pct = e.offsetX / track.offsetWidth;
-      viewerAudio.currentTime = pct * (viewerAudio.duration || 0);
+    function seekAndPlay(start, end = null) {
+      if (currentJob.audio_available !== false && Number.isFinite(start)) {
+        passageEnd = end;
+        viewerAudio.currentTime = start;
+        viewerAudio.play().catch(() => { viewerNotice.textContent = 'Lecture de l’audio indisponible.'; });
+      }
     }
+
+    viewerAudio.addEventListener('seeking', () => {
+      if (passageEnd !== null && viewerAudio.currentTime >= passageEnd) passageEnd = null;
+    });
+    viewerAudio.addEventListener('ended', () => {
+      passageEnd = null;
+    });
+    viewerAudio.addEventListener('error', () => {
+      if (viewerOverlay.open) viewerNotice.textContent = 'L’audio n’est plus disponible. Le texte reste exportable.';
+    });
 
     viewerAudio.addEventListener('timeupdate', () => {
       const cur = viewerAudio.currentTime;
-      const dur = viewerAudio.duration || 0;
-      if (dur > 0) viewerFill.style.width = (cur / dur * 100) + '%';
-      viewerTime.textContent = fmtTime(cur) + ' / ' + fmtTime(dur);
-
-      // Highlight active segment
-      const segs = viewerBody.querySelectorAll('.vseg');
-      let found = null;
-      segs.forEach(seg => {
-        const s = parseFloat(seg.dataset.start), e2 = parseFloat(seg.dataset.end);
-        if (cur >= s && cur < e2) { found = seg; }
-        seg.classList.remove('vseg-active');
-      });
-      if (found) {
-        found.classList.add('vseg-active');
-        if (!_autoScrolling) {
-          _autoScrolling = true;
-          found.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          setTimeout(() => { _autoScrolling = false; }, 600);
-        }
+      if (passageEnd !== null && cur >= passageEnd) {
+        viewerAudio.pause();
+        passageEnd = null;
+      }
+      if (!viewerOverlay.open) return;
+      const found = Array.from(viewerBody.querySelectorAll('.vseg')).find(row =>
+        !row.hidden && cur >= Number(row.dataset.start) && cur < Number(row.dataset.end)
+      );
+      if (found === activeRow) return;
+      activeRow?.classList.remove('vseg-active');
+      activeRow = found;
+      if (activeRow) {
+        activeRow.classList.add('vseg-active');
+        if (!document.activeElement?.isContentEditable) activeRow.scrollIntoView({ block: 'nearest' });
       }
     });
 
-    viewerAudio.addEventListener('ended', () => { viewerPlayBtn.textContent = '▶'; });
-    viewerAudio.addEventListener('play',  () => { viewerPlayBtn.textContent = '⏸'; });
-    viewerAudio.addEventListener('pause', () => { viewerPlayBtn.textContent = '▶'; });
-
-    function _buildViewerText() {
-      const fallback = document.getElementById('viewer-fallback');
-      if (fallback) return fallback.innerText;
-      const lines = [];
-      viewerBody.querySelectorAll('.vseg').forEach(seg => {
-        const textEl = seg.querySelector('.vseg-text');
-        const spEl   = seg.querySelector('.vseg-speaker');
-        const timeEl = seg.querySelector('.vseg-time');
-        const text   = textEl ? textEl.innerText.trim() : '';
-        if (_viewerDiarized && spEl) {
-          lines.push('[' + spEl.textContent + ' | ' + timeEl.textContent + '] ' + text);
-        } else {
-          lines.push(text);
+    function saveViewerEdits() {
+      const fallback = viewerBody.querySelector('#viewer-fallback');
+      if (fallback && fallback.innerText !== currentJob.transcript) {
+        currentJob.transcript = fallback.innerText;
+        transcriptDirty = true;
+      }
+      viewerBody.querySelectorAll('.vseg').forEach(row => {
+        if (row.hidden) return;
+        const segment = currentJob.segments[Number(row.dataset.idx)];
+        const text = row.querySelector('.vseg-text').innerText.trim();
+        if (segment.text !== text) {
+          segment.text = text;
+          transcriptDirty = true;
         }
       });
-      return lines.join('\n');
+      transcriptEl.value = editedTranscript();
     }
 
     function closeViewer() {
       viewerAudio.pause();
-      // Sync edited text back to the main transcript textarea
-      const edited = _buildViewerText();
-      if (edited) {
-        transcriptEl.value = edited;
-        transcriptEl.style.height = 'auto';
-        transcriptEl.style.height = transcriptEl.scrollHeight + 'px';
+      saveViewerEdits();
+      viewerOverlay.close();
+    }
+
+    function subtitleTimestamp(milliseconds, format) {
+      const hours = Math.floor(milliseconds / 3600000);
+      const minutes = Math.floor(milliseconds / 60000) % 60;
+      const seconds = Math.floor(milliseconds / 1000) % 60;
+      return [hours, minutes, seconds].map(value => String(value).padStart(2, '0')).join(':')
+        + (format === 'srt' ? ',' : '.') + String(milliseconds % 1000).padStart(3, '0');
+    }
+
+    function serializeTranscript(format) {
+      if (format === 'txt') return editedTranscript();
+      const segments = currentJob.segments.map(segment => ({
+        start: segment.start, end: segment.end, text: segment.text,
+        speaker_id: resolvedSpeaker(segment.speaker_id), speaker: speakerLabel(segment) ?? null,
+      }));
+      if (format === 'json') {
+        return JSON.stringify({
+          title: currentJob.title, language: currentJob.language,
+          duration_secs: currentJob.duration_secs, model: currentJob.model_used,
+          source_range: currentJob.source_range ?? null,
+          diarized: !!currentJob.diarized,
+          speaker_options: currentJob.speaker_options,
+          diarization_turns: currentJob.diarization_turns || [],
+          diarization_raw_turns: currentJob.diarization_raw_turns ?? null,
+          diarization_overlaps: currentJob.diarization_overlaps || [],
+          transcript: editedTranscript(), segments,
+        }, null, 2) + '\n';
       }
-      viewerOverlay.style.display = 'none';
+      const cues = segments.map(segment => ({
+        start: Math.round(segment.start * 1000), end: Math.round(segment.end * 1000),
+        text: segment.text.replace(/\s+/g, ' ').trim(),
+      })).filter(cue => Number.isFinite(cue.start) && cue.start >= 0
+        && Number.isFinite(cue.end) && cue.end > cue.start && cue.text);
+      cues.sort((a, b) => a.start - b.start);
+      if (!cues.length) throw new Error('Aucun passage avec du texte et des timestamps valides.');
+      const blocks = cues.map((cue, i) => {
+        const text = format === 'vtt' ? cue.text.replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;').replace(/>/g, '&gt;') : cue.text;
+        const range = subtitleTimestamp(cue.start, format) + ' --> ' + subtitleTimestamp(cue.end, format);
+        return (format === 'srt' ? (i + 1) + '\n' : '') + range + '\n' + text;
+      });
+      return (format === 'vtt' ? 'WEBVTT\n\n' : '') + blocks.join('\n\n') + '\n';
+    }
+
+    function downloadTranscript(format) {
+      const types = { txt: 'text/plain', srt: 'application/x-subrip', vtt: 'text/vtt', json: 'application/json' };
+      const blob = new Blob([serializeTranscript(format)], { type: types[format] + ';charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      const title = currentJob.title || 'transcription';
+      a.download = title.slice(0, 150).replace(/[^a-z0-9_-]/gi, '_') + '.' + format;
+      a.click();
+      transcriptDirty = false;
+      resultFeedback.textContent = 'Export ' + format.toUpperCase() + ' lancé.';
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    // Page HTML autonome : l'audio, le texte corrige et les noms donnes aux voix, pour relire sans LEX-IA.
+    async function exportPlayer(notice) {
+      const segments = clerkSegments();
+      notice.textContent = 'Préparation de la page d’écoute...';
+      const response = await fetch('/export-player/' + currentJobId, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: currentJob.title || null, segments }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || 'La page d’écoute n’a pas pu être préparée.');
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = (currentJob.title || 'transcription').slice(0, 150).replace(/[^a-z0-9_-]/gi, '_') + '.html';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      transcriptDirty = false;
+      notice.textContent = 'Page d’écoute téléchargée : ouvrez-la dans un navigateur, l’audio est inclus.';
     }
 
     function exportViewerTranscript() {
-      const blob = new Blob([_buildViewerText()], { type: 'text/plain;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = _viewerTitle.replace(/[^a-z0-9_\-]/gi, '_') + '_corrige.txt';
-      a.click(); URL.revokeObjectURL(a.href);
+      saveViewerEdits();
+      if (viewerExport.value === 'html') {
+        exportPlayer(viewerNotice).catch(error => { viewerNotice.textContent = error.message; });
+        return;
+      }
+      try {
+        downloadTranscript(viewerExport.value);
+        viewerNotice.textContent = 'Export ' + viewerExport.value.toUpperCase() + ' lancé.';
+      } catch (error) {
+        viewerNotice.textContent = error.message;
+      }
     }
 
-    // Escape key closes viewer
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && viewerOverlay.style.display !== 'none') closeViewer();
+    // ---- Reprise et brouillon local ----
+    const lastJobKey = 'lexia-last-job-v1';
+    const draftKey = 'lexia-transcript-draft-v1';
+    const recoveryTools = document.getElementById('recovery-tools');
+    const resumeButton = document.getElementById('btn-resume-job');
+    const openDraftButton = document.getElementById('btn-open-draft');
+    const deleteDraftButton = document.getElementById('btn-delete-draft');
+    const recoveryStatus = document.getElementById('recovery-status');
+
+    function readRecovery(key) {
+      try {
+        return JSON.parse(localStorage.getItem(key) || 'null');
+      } catch {
+        return null;
+      }
+    }
+
+    function isJobId(id) {
+      return typeof id === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(id);
+    }
+
+    function savedDraft() {
+      const draft = readRecovery(draftKey);
+      return isJobId(draft?.jobId) && Array.isArray(draft.job?.segments) && Array.isArray(draft.job?.speakers)
+        ? draft : null;
+    }
+
+    function refreshRecoveryControls() {
+      const last = readRecovery(lastJobKey);
+      resumeButton.hidden = !isJobId(last?.id) || last.id === lastJobId;
+      openDraftButton.hidden = !savedDraft();
+      deleteDraftButton.hidden = openDraftButton.hidden;
+      recoveryStatus.hidden = !recoveryStatus.textContent;
+      recoveryTools.hidden = resumeButton.hidden && openDraftButton.hidden && recoveryStatus.hidden;
+    }
+
+    function rememberJob(id, recognizeNames) {
+      if (!isJobId(id)) return;
+      try {
+        localStorage.setItem(lastJobKey, JSON.stringify({ id, recognizeNames: !!recognizeNames }));
+        recoveryStatus.textContent = '';
+      } catch {
+        // Le suivi reste disponible pour la durée de cet onglet.
+      }
+      refreshRecoveryControls();
+    }
+
+    function forgetJob(id) {
+      if (readRecovery(lastJobKey)?.id !== id) return;
+      try {
+        localStorage.removeItem(lastJobKey);
+      } catch {
+        // Le résultat du serveur reste prioritaire si le navigateur refuse l’écriture.
+      }
+      refreshRecoveryControls();
+    }
+
+    function saveDraft(notice) {
+      if (!currentJob || !currentJobId) return;
+      const previous = savedDraft();
+      if (previous && previous.jobId !== currentJobId && !window.confirm('Remplacer le brouillon enregistré ?')) return;
+      if (viewerOverlay.open) saveViewerEdits();
+      const job = { ...currentJob };
+      delete job.logs;
+      const draft = { jobId: currentJobId, voiceJobId: currentVoiceJobId, job,
+        names: [...speakerNames], merges: [...speakerMerges], reviewVoiceIds: [...reviewVoiceIds],
+        reviewedPassages: [...reviewedPassages] };
+      try {
+        localStorage.setItem(draftKey, JSON.stringify(draft));
+        transcriptDirty = false;
+        notice.textContent = 'Brouillon enregistré dans ce navigateur.';
+        refreshRecoveryControls();
+      } catch {
+        notice.textContent = 'Le brouillon n’a pas pu être enregistré. Utilisez Exporter pour conserver vos corrections.';
+      }
+    }
+
+    async function openDraft() {
+      const draft = savedDraft();
+      if (!draft || !canReplaceTranscript()) return;
+      setSubmitsDisabled(true);
+      const job = { ...draft.job, audio_available: false, rediarize_available: false, voice_samples_available: false };
+      let voiceJobId = null;
+      try {
+        const live = await fetchJob('/status/' + draft.jobId + '?summary=1');
+        if (live.status === 'done') {
+          job.audio_available = !!live.audio_available;
+          job.rediarize_available = !!live.rediarize_available;
+          job.voice_samples_available = !!live.voice_samples_available;
+          voiceJobId = draft.voiceJobId;
+        }
+      } catch {
+        // Le texte local peut être rouvert après l’expiration du résultat serveur.
+      }
+      try {
+        await showResult(job, draft.jobId, { draft: { ...draft, voiceJobId } });
+        resultFeedback.textContent = job.audio_available ? 'Brouillon local ouvert.'
+          : 'Brouillon local ouvert. L’audio est indisponible, le texte reste exportable.';
+      } catch {
+        recoveryStatus.textContent = 'Ce brouillon ne peut pas être ouvert.';
+      } finally {
+        setSubmitsDisabled(false);
+        refreshRecoveryControls();
+      }
+    }
+
+    resumeButton.addEventListener('click', () => {
+      const last = readRecovery(lastJobKey);
+      if (!isJobId(last?.id) || !canReplaceTranscript()) return;
+      initJob();
+      setSubmitsDisabled(true);
+      setStatus('queued');
+      startPolling(last.id, { recognizeNames: last.recognizeNames === true });
+    });
+    openDraftButton.addEventListener('click', openDraft);
+    deleteDraftButton.addEventListener('click', () => {
+      if (!window.confirm('Supprimer le brouillon enregistré dans ce navigateur ?')) return;
+      try {
+        localStorage.removeItem(draftKey);
+        recoveryStatus.textContent = 'Brouillon supprimé.';
+      } catch {
+        recoveryStatus.textContent = 'Le navigateur n’a pas pu supprimer le brouillon.';
+      }
+      refreshRecoveryControls();
+    });
+    document.getElementById('btn-save-draft').addEventListener('click', () => saveDraft(resultFeedback));
+    document.getElementById('viewer-save-draft').addEventListener('click', () =>
+      saveDraft(document.getElementById('viewer-draft-status')));
+    updateSourceActions();
+    updateClipSelection();
+    refreshRecoveryControls();
+
+    viewerOverlay.addEventListener('cancel', event => {
+      event.preventDefault();
+      closeViewer();
     });
   </script>
 </body>
