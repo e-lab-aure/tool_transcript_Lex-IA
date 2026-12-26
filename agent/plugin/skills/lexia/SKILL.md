@@ -28,7 +28,12 @@ chaque réponse donne ce dossier et la liste des fichiers.
    texte de décor (documents filmés, chiffres, noms, panneaux), relancez avec la
    zone où sont les sous-titres : `bas` (moitié basse, le cas le plus courant),
    `milieu` ou `haut`. Sur une vidéo qui filme des documents, la zone `bas`
-   donne un relevé nettement plus propre que l'image entière.
+   donne un relevé nettement plus propre que l'image entière. Une zone écarte
+   aussi un sous-titre placé ailleurs : comparez avec le relevé de l'image
+   entière avant d'en garder un seul.
+   Si le relevé est vide ou paraît incomplet alors que la vidéo a des
+   sous-titres, relancez de même avec la zone des sous-titres, puis recoupez
+   avec `transcrire`.
 3. Si l'audio compte aussi, appelez `transcrire` sur la même source et recoupez :
    un sous-titre incrusté reprend souvent la parole, et chacun corrige les
    erreurs de l'autre.
@@ -51,6 +56,10 @@ cours : appelez `suivre` avec cette `tache`, autant de fois que nécessaire.
   introuvable ou expirée ». Les fichiers du dossier de sortie restent.
 - La lecture vise les sous-titres de réseaux sociaux en français et en anglais.
   Le texte qui reste au même endroit presque toute la vidéo (tee-shirt, logo) est
-  écarté, et seules les bandes où les sous-titres apparaissent sont gardées ; le
-  décor qui croise ces bandes peut rester dans le relevé.
+  écarté, et seules les bandes riches en textes différents (celles des
+  sous-titres) sont gardées ; le décor qui croise ces bandes peut rester dans le
+  relevé. Une ligne de sous-titre très rare (moins d'un texte sur cinq de la
+  bande la plus riche) peut être écartée avec le décor.
+- Une erreur sur un extrait donne la durée de la vidéo : corrigez `debut` ou
+  `fin` d'après elle.
 - Fichier local à transcrire : 512 Mio au plus ; au-delà, passez par un lien.

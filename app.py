@@ -1314,7 +1314,7 @@ def run_subtitles(job_id: str, video_path: Path, options: dict) -> None:
             duration = subtitles.video_duration(video_path)
             start, end = options["clip_start"], options["clip_end"]
             if start and start >= duration:
-                _fail_job(job_id, "Aucune image dans cet extrait. Vérifiez ses repères de temps.")
+                _fail_job(job_id, f"Aucune image dans cet extrait : la vidéo dure {duration:.0f} s.")
                 return
             # La progression compte depuis le debut de l'extrait.
             job["duration_secs"] = min(duration, end if end is not None else duration) - start

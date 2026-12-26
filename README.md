@@ -203,10 +203,11 @@ suivent sont recollés en phrases. Il se télécharge en SRT, TXT ou JSON (voir
   texte du décor hors de cette partie de l'image ; les sous-titres de réseaux
   sociaux tombent le plus souvent dans la moitié basse.
 - Le texte qui reste au même endroit presque toute la vidéo (tee-shirt, logo) est
-  écarté. Seules les bandes horizontales où du texte apparaît souvent, celles des
-  sous-titres, sont gardées : un document filmé, affiché toute une scène sur
-  plusieurs lignes, en est en bonne partie écarté. Celui qui croise la bande des
-  sous-titres reste : sur ces vidéos, la zone `bas` donne le relevé le plus propre.
+  écarté. Seules les bandes horizontales riches en textes différents, celles des
+  sous-titres, sont gardées : un document filmé, dont les lignes ne changent pas,
+  en est en bonne partie écarté. Celui qui croise la bande des sous-titres reste :
+  sur ces vidéos, la zone `bas` donne le relevé le plus propre. Un extrait trop
+  court pour trancher n'est pas filtré.
 - La mesure qui a fixé le moteur et ces règles est dans
   [docs/evaluation-ocr.md](docs/evaluation-ocr.md).
 

@@ -624,7 +624,7 @@ class SubtitleJobTests(unittest.TestCase):
         response, read = self.read({"video_job_id": video_id, "clip_start": 40})
         status = self.client.get(f"/status/{response.json['job_id']}").json
         self.assertEqual((status["status"], status["error"]),
-                         ("error", "Aucune image dans cet extrait. Vérifiez ses repères de temps."))
+                         ("error", "Aucune image dans cet extrait : la vidéo dure 30 s."))
         read.assert_not_called()
 
     def test_an_internal_value_error_is_not_shown_to_the_user(self):

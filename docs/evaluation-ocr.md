@@ -140,37 +140,49 @@ coupe en deux morceaux. Il est écarté aussi.
 
 ## Bandes des sous-titres (retenu)
 
-Une vidéo place ses sous-titres aux mêmes hauteurs et les change toutes les une
-à trois secondes ; un document filmé s'étale sur plusieurs lignes et reste
-affiché toute une scène. On compte, par bande de 5 % de la hauteur, les textes
-qui apparaissent (absents de l'image précédente), après le filtre du décor fixe.
-Les bandes qui en ont au moins 30 % de la plus active, et leurs voisines, sont
-gardées ; le reste est écarté. Le filtre du décor passe d'abord : un tee-shirt
-lu « AIS », « RIS », « CAIS » d'une image à l'autre compterait sinon comme
-autant d'apparitions et masquerait la bande des sous-titres (« Finances » tombait
-à 4/15 sur l'image entière).
+Une vidéo place ses sous-titres aux mêmes hauteurs et en affiche des dizaines ;
+un document filmé s'étale sur plusieurs lignes qui ne changent pas. Après le
+filtre du décor fixe, on compte par bande de 5 % de la hauteur les textes
+différents qui contiennent au moins une lettre. Les bandes qui en ont au moins
+20 % de la plus riche sont gardées avec leurs voisines, et le reste est écarté.
+Si la bande la plus riche a moins de 8 textes (extrait court, long carton), rien
+n'est écarté.
+
+Une première version comptait les apparitions d'une image à l'autre, à 30 %. La
+relecture a montré qu'elle pouvait vider le relevé. Un chrono ou un compteur qui
+change à chaque image, ou une ligne de document qui tremble entre deux bandes,
+« apparaît » à chaque image et passe devant les sous-titres. Sur un extrait de
+5 s, un seul sous-titre tombait aussi sous le seuil. Compter les textes
+différents corrige les deux cas : un texte qui tremble ne compte qu'une fois, et
+un chrono, sans lettre, ne compte pas. Les cas de la relecture sont des tests de
+tests/test_subtitles.py : chrono, ligne qui tremble, second locuteur à 25 %,
+extrait court.
 
 Rejoué sur les lectures gardées (zone `bas`), mêmes 15 moments :
 
-| Part de la bande la plus active | XR-QCIZaJtc | pBJS4PscRLA | zJzr3WJrtkE |
+| Part de la bande la plus riche | XR-QCIZaJtc | pBJS4PscRLA | zJzr3WJrtkE |
 |---|---|---|---|
 | sans bandes | 1/15 | 10/15 | 13/15 |
-| 40 % | 9/15 | 4/15 | 13/15 |
-| 30 % (retenu) | 9/15 | 10/15 | 13/15 |
-| 25 % | 9/15 | 10/15 | 13/15 |
-| 20 % | 2/15 | 10/15 | 13/15 |
+| 15 % | 1/15 | 10/15 | 13/15 |
+| 17 % | 2/15 | 10/15 | 13/15 |
+| 18 % | 9/15 | 10/15 | 13/15 |
+| 20 % (retenu) | 9/15 | 10/15 | 13/15 |
+| 30 % | 9/15 | 10/15 | 13/15 |
 
-« Finances » a deux bandes de sous-titres, la seconde à 37 % de la première :
-le seuil tient de 25 % à 37 %, 30 % est au milieu.
+Au-dessus de 21 %, un scénario de sous-titres placés à six hauteurs inégales
+perd ses hauteurs rares. Le seuil est pris bas : s'il manque sa cible, le relevé
+garde plus de décor, il ne perd pas de sous-titres.
 
-Lecture réelle sur la carte graphique :
+Lecture réelle sur la carte graphique (exact, puis attendu contenu dans la lecture) :
 
 | Zone | XR-QCIZaJtc | pBJS4PscRLA | zJzr3WJrtkE |
 |---|---|---|---|
-| image entière (défaut) | 2/15 | 10/15 | 13/15 |
-| bas | 9/15 | 10/15 | 13/15 |
+| image entière (défaut) | 0/15, 8/15 | 10/15, 11/15 | 13/15, 13/15 |
+| bas | 9/15, 10/15 | - | - |
 
 Sur l'image entière, les documents filmés de XR-QCIZaJtc couvrent toutes les
 hauteurs, y compris celle des sous-titres : la zone `bas` reste le bon réglage
-pour ce type de vidéo, et la compétence `lexia` le dit aux agents. La couleur
-n'est pas utilisée : les images sont lues en niveaux de gris.
+pour ce type de vidéo, et la compétence `lexia` le dit aux agents. Le texte qui
+défile (générique, conversation filmée) traverse toutes les bandes : rien n'est
+écarté, sans perte ni gain. La couleur n'est pas utilisée : les images sont lues
+en niveaux de gris.
