@@ -70,12 +70,21 @@ def _post_json(path: str, payload: dict) -> str:
         return json.loads(response.read())["job_id"]
 
 
+def _upload_name(file: Path) -> str:
+    """Nom d'envoi : le titre du dossier de sortie qui contient le fichier, sinon son propre nom.
+
+    LEX-IA titre un envoi d'apres son nom ; une video telechargee s'appelle video.mp4.
+    """
+    found = re.match(r"\d{4}-\d{2}-\d{2}_\d{4}_(.+)", file.parent.name)
+    return found[1] + file.suffix if found and (file.parent / TASK_MARK).is_file() else file.name
+
+
 def _post_file(path: str, file: Path, fields: dict) -> str:
     boundary = uuid.uuid4().hex
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
              for name, value in fields.items()]
     kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-    header = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{file.name}"\r\n'
+    header = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{_upload_name(file)}"\r\n'
               f"Content-Type: {kind}\r\n\r\n").encode()
     body = b"".join(parts) + header + file.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
     with _open(path, body, {"Content-Type": f"multipart/form-data; boundary={boundary}"}, timeout=600) as response:
