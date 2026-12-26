@@ -5,10 +5,13 @@ qui changent passent au moteur de lecture, puis les lectures sont fusionnees
 en sous-titres horodates.
 """
 
+import difflib
 import json
+import re
 import subprocess
 import threading
 import time
+from collections import Counter, namedtuple
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -29,6 +32,10 @@ SAMPLE_FPS = 10   # un sous-titre de reseau social peut ne rester qu'un tiers de
 MAX_WIDTH = 720
 FINGERPRINT_WIDTH = 64
 CHANGE_THRESHOLD = 4.0  # ecart moyen sur 0-255 entre deux empreintes
+SIMILARITY = 0.8        # au-dessus, deux lectures sont le meme texte mal lu
+
+Reading = namedtuple("Reading", "time text confidence")
+Cue = namedtuple("Cue", "start end text")
 
 
 def _probe(path: Path) -> tuple[int, int, float]:
@@ -120,3 +127,56 @@ def changed(previous: np.ndarray | None, frame: np.ndarray) -> bool:
     if previous is None:
         return True
     return float(np.abs(_fingerprint(frame) - _fingerprint(previous)).mean()) > CHANGE_THRESHOLD
+
+
+def normalize(text: str) -> str:
+    """Texte compare sans casse, ponctuation ni espaces multiples."""
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
+def _extends(longer: str, shorter: str) -> bool:
+    return longer.startswith(shorter + " ")
+
+
+def merge_readings(readings: list[Reading], step: float = 1 / SAMPLE_FPS) -> list[Cue]:
+    """Fusionne une lecture par image en sous-titres, sans doublon ni morceau tronque."""
+    cues, current = [], None
+
+    def close():
+        if current and current["seen"] > 1:
+            counts, confidence = current["counts"], current["confidence"]
+            text = max(counts, key=lambda t: (counts[t], confidence[t]))
+            cues.append(Cue(current["start"], current["last"] + step, text))
+
+    def open_cue(reading):
+        return {"start": reading.time, "last": reading.time, "text": reading.text, "seen": 1,
+                "counts": Counter({reading.text: 1}), "confidence": {reading.text: reading.confidence}}
+
+    for reading in readings:
+        text = normalize(reading.text)
+        if not any(ch.isalpha() for ch in text):
+            close()
+            current = None
+            continue
+        if current is None:
+            current = open_cue(reading)
+            continue
+        ongoing = normalize(current["text"])
+        if _extends(text, ongoing):
+            # Apparition mot a mot : la version la plus longue remplace la precedente.
+            current.update(text=reading.text, counts=Counter({reading.text: 1}),
+                           confidence={reading.text: reading.confidence})
+        elif _extends(ongoing, text):
+            pass  # lecture tronquee d'un texte deja plus long : elle prolonge sans compter
+        elif text == ongoing or difflib.SequenceMatcher(None, text, ongoing).ratio() >= SIMILARITY:
+            current["counts"][reading.text] += 1
+            best = current["confidence"].get(reading.text, 0.0)
+            current["confidence"][reading.text] = max(best, reading.confidence)
+        else:
+            close()
+            current = open_cue(reading)
+            continue
+        current["last"] = reading.time
+        current["seen"] += 1
+    close()
+    return cues

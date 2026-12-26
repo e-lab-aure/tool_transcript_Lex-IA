@@ -67,5 +67,47 @@ class SamplingTests(unittest.TestCase):
             subtitles.video_duration(self.wav)
 
 
+def merge(runs):
+    """Deroule [(texte, nombre d'images)] en lectures espacees de 0,1 s, puis les fusionne."""
+    readings, index = [], 0
+    for text, count in runs:
+        for _ in range(count):
+            readings.append(subtitles.Reading(index / 10, text, 0.9))
+            index += 1
+    return subtitles.merge_readings(readings)
+
+
+class MergeTests(unittest.TestCase):
+    def assertCues(self, cues, expected):
+        self.assertEqual([c.text for c in cues], [e[2] for e in expected])
+        for cue, (start, end, _) in zip(cues, expected):
+            self.assertAlmostEqual(cue.start, start, delta=1e-6)
+            self.assertAlmostEqual(cue.end, end, delta=1e-6)
+
+    def test_flicker_is_absorbed_and_the_most_frequent_reading_kept(self):
+        cues = merge([("Salut tout le monde", 6), ("Salut tout le rnonde", 1), ("Salut tout le monde", 3)])
+        self.assertCues(cues, [(0.0, 1.0, "Salut tout le monde")])
+
+    def test_word_by_word_reveal_keeps_the_full_line_and_its_start(self):
+        cues = merge([("Bonjour", 3), ("Bonjour à", 3), ("Bonjour à tous", 4)])
+        self.assertCues(cues, [(0.0, 1.0, "Bonjour à tous")])
+
+    def test_a_shorter_misreading_of_a_growing_line_does_not_truncate_it(self):
+        cues = merge([("Bonjour à tous", 4), ("Bonjour à", 1), ("Bonjour à tous", 3)])
+        self.assertCues(cues, [(0.0, 0.8, "Bonjour à tous")])
+
+    def test_a_short_real_chunk_is_kept(self):
+        cues = merge([("", 2), ("ON Y VA", 4), ("", 2)])
+        self.assertCues(cues, [(0.2, 0.6, "ON Y VA")])
+
+    def test_a_reading_seen_on_one_frame_only_is_noise(self):
+        self.assertEqual(merge([("", 3), ("%%", 1), ("", 3), ("x", 1), ("", 2)]), [])
+
+    def test_a_different_text_opens_a_new_cue(self):
+        cues = merge([("Bonjour à tous", 5), ("comment ça va", 5)])
+        self.assertEqual([c.text for c in cues], ["Bonjour à tous", "comment ça va"])
+        self.assertAlmostEqual(cues[1].start, 0.5)
+
+
 if __name__ == "__main__":
     unittest.main()
