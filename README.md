@@ -234,6 +234,8 @@ qu'attend chaque outil avant de rendre la main à `suivre`.
 command = "uv"
 args = ["run", "--quiet", "--script", "C:\\chemin\\vers\\tool_LEX-IA\\agent\\plugin\\lexia_mcp.py"]
 tool_timeout_sec = 360
+# Pour `codex exec`, qui ne peut pas demander d'approbation :
+# default_tools_approval_mode = "approve"
 ```
 
 Variables d'environnement facultatives :

@@ -26,6 +26,7 @@ WAIT_SECS = 300   # au-dela, l'outil rend la main et l'agent appelle suivre
 POLL_SECS = 2
 UPLOAD_LIMIT = 512 * 1024 * 1024  # limite des envois de LEX-IA
 CHUNK = 1024 * 1024
+TASK_MARK = ".tache"  # identifiant de la tache, pour retrouver son dossier a un nouveau suivre
 LONG_TASK = "Toujours en cours : appelez suivre avec cette tache."
 NO_SUBTITLES = "Aucun sous-titre lu dans cette vidéo."
 
@@ -99,14 +100,21 @@ def _clip(debut: int | None, fin: int | None) -> dict:
 
 
 def _output_folder(title: str | None, kind: str, job_id: str) -> Path:
-    """Dossier propre a ce resultat, directement dans LEXIA_OUTPUT_DIR, au nom nettoye."""
+    """Dossier propre a ce resultat, directement dans LEXIA_OUTPUT_DIR, au nom nettoye.
+
+    Une tache deja enregistree garde son dossier : appeler suivre de nouveau ne le duplique pas.
+    """
     root = Path(os.environ.get("LEXIA_OUTPUT_DIR") or Path.home() / "LEX-IA-sorties")
+    for mark in root.glob(f"*/{TASK_MARK}"):
+        if mark.read_text(encoding="utf-8").strip() == job_id:
+            return mark.parent
     name = unicodedata.normalize("NFC", title or "")
     name = re.sub(r"[^\w-]+", "_", name, flags=re.UNICODE).strip("_")[:60] or kind
     folder = root / f"{datetime.now():%Y-%m-%d_%H%M}_{name}"
     if folder.exists():
         folder = folder.with_name(f"{folder.name}_{job_id[:8]}")
     folder.mkdir(parents=True, exist_ok=True)
+    (folder / TASK_MARK).write_text(job_id, encoding="utf-8")
     return folder
 
 

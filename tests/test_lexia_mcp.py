@@ -128,6 +128,13 @@ class LexiaToolTests(unittest.TestCase):
         srt = next(Path(f) for f in result["fichiers"] if f.endswith(".srt")).read_text(encoding="utf-8")
         self.assertIn("Anne : Bonjour à tous", srt)
 
+    def test_following_a_finished_task_again_reuses_its_folder(self):
+        first = lexia_mcp.lire_sous_titres("https://a.b/v")
+        again = lexia_mcp.suivre(first["tache"])
+        third = lexia_mcp.suivre(first["tache"])
+        self.assertEqual({first["dossier"], again["dossier"], third["dossier"]}, {first["dossier"]})
+        self.assertEqual(len(list(self.output.iterdir())), 1)
+
     def test_a_local_file_is_uploaded_and_a_missing_one_refused(self):
         local = Path(self.tmp.name) / "réunion.wav"
         local.write_bytes(b"RIFF")
