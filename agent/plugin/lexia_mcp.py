@@ -50,7 +50,8 @@ def _open(path: str, data: bytes | None = None, headers: dict | None = None, tim
         except (ValueError, AttributeError):
             message = None
         if exc.code == 404 and path.startswith("/status/"):
-            raise LexiaError("Tâche introuvable ou expirée sur LEX-IA.") from None
+            raise LexiaError("Tâche introuvable ou expirée sur LEX-IA (gardée 24 h) : relancez l'outil qui l'a créée. "
+                             "Les fichiers déjà écrits restent dans le dossier de sortie.") from None
         raise LexiaError(message or f"LEX-IA a répondu {exc.code}.") from None
     except (urllib.error.URLError, ConnectionError, TimeoutError):
         raise LexiaError(f"LEX-IA ne répond pas sur {_base_url()} : lancez tray.bat") from None
@@ -146,7 +147,7 @@ def _finish(job_id: str, job: dict) -> dict:
     """Ecrit les fichiers du resultat termine et rend ce que l'agent lit."""
     kind = job.get("kind") or "transcription"
     folder = _output_folder(job.get("title"), kind, job_id)
-    result = {"tache": job_id, "etat": "done", "dossier": str(folder)}
+    result = {"tache": job_id, "etat": "done", "titre": job.get("title") or "", "dossier": str(folder)}
     if kind == "video":
         result["video"] = _save_video(job_id, folder, job.get("video_ext"))
         result["fichiers"] = [result["video"]]
@@ -185,6 +186,7 @@ def transcrire(source: str, langue: str = "auto", voix: bool = False,
                debut: int | None = None, fin: int | None = None) -> dict:
     """Transcrit l'audio d'un lien (YouTube et tout site lu par yt-dlp) ou d'un fichier de ce PC.
 
+    source : un lien ou le chemin d'un fichier audio ou video de ce PC.
     langue : "auto", "fr", "en"... ; voix : separer les personnes qui parlent ;
     debut / fin : extrait en secondes. Ecrit transcription.txt, .srt et .json dans le
     dossier de sortie et rend le texte. Si l'etat n'est pas "done", appelez suivre.
@@ -194,7 +196,7 @@ def transcrire(source: str, langue: str = "auto", voix: bool = False,
         return _wait(_post_json("/transcribe", {"url": source.strip(), **options}))
     file = Path(source).expanduser()
     if not file.is_file():
-        raise LexiaError(f"Fichier introuvable : {source}")
+        raise LexiaError(f"Fichier introuvable : {source}. Donnez un lien ou le chemin d'un fichier audio ou vidéo de ce PC.")
     if file.stat().st_size > UPLOAD_LIMIT:
         raise LexiaError("Fichier trop gros pour LEX-IA (512 Mio au plus) : passez par un lien.")
     fields = {key: str(value).lower() if isinstance(value, bool) else str(value) for key, value in options.items()}
@@ -214,10 +216,12 @@ def lire_sous_titres(source: str, zone: str = "ecran", debut: int | None = None,
     """Lit les sous-titres incrustes d'une video (reseaux sociaux, francais ou anglais).
 
     source : un lien, ou l'identifiant de tache rendu par telecharger_video.
+    Pour relire la meme video (autre zone, autre extrait), telechargez-la d'abord.
     zone : "ecran" (image entiere), "haut", "milieu" ou "bas" ; une zone ecarte le texte
-    du decor hors de cette partie de l'image. Rend le releve horodate, sans doublon, et
-    ecrit releve.txt, sous-titres.srt et sous-titres.json. Si l'etat n'est pas "done",
-    appelez suivre.
+    du decor hors de cette partie de l'image, mais aussi un sous-titre place ailleurs.
+    debut / fin : extrait en secondes. Rend le releve horodate (un sous-titre affiche sur
+    plusieurs images n'y figure qu'une fois) et ecrit releve.txt, sous-titres.srt et
+    sous-titres.json. Si l'etat n'est pas "done", appelez suivre.
     """
     options = {"zone": zone, **_clip(debut, fin)}
     task = _task_id(source)

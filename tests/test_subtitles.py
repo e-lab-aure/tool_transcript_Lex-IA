@@ -193,8 +193,7 @@ class CaptionRowsTests(unittest.TestCase):
     SHAPE = (200, 100)  # hauteur, largeur : une bande de 5 % fait 10 pixels
 
     def kept(self, frames):
-        rows = subtitles.caption_rows(frames, self.SHAPE)
-        return [p[1] for pieces in frames for p in subtitles.keep_caption_rows(pieces, rows, self.SHAPE)]
+        return [p[1] for pieces in subtitles.keep_captions(frames, self.SHAPE) for p in pieces]
 
     def test_a_filmed_document_outside_the_caption_row_is_dropped(self):
         document = [piece(50, 40, "Fait à : Paris"), piece(50, 60, "Signature"), piece(50, 80, "M. MARC")]
@@ -209,11 +208,28 @@ class CaptionRowsTests(unittest.TestCase):
     def test_a_flickering_decor_does_not_hide_the_caption_row(self):
         shirt = ["AIS", "RIS", "CAIS", "LAIS"]  # un tee-shirt lu differemment d'une image a l'autre
         frames = [[piece(50, 40, shirt[i % 4]), piece(50, 160, f"mot{i // 10}")] for i in range(100)]
-        kept = [p[1] for pieces in subtitles.keep_captions(frames, self.SHAPE) for p in pieces]
-        self.assertEqual(set(kept), {f"mot{i}" for i in range(10)})
+        self.assertEqual(set(self.kept(frames)), {f"mot{i}" for i in range(10)})
 
-    def test_no_text_gives_no_row(self):
-        self.assertEqual(subtitles.caption_rows([[], []], self.SHAPE), set())
+    def test_a_clock_changing_every_frame_does_not_hide_the_captions(self):
+        frames = [[piece(50, 20, f"00:{i // 10:02d}.{i % 10}"), piece(50, 160, f"mot{i // 20}")] for i in range(200)]
+        self.assertTrue({f"mot{i}" for i in range(10)} <= set(self.kept(frames)))
+
+    def test_a_line_jittering_across_two_rows_does_not_win(self):
+        frames = [[piece(50, 155 + (1 if i % 2 else -1), "Signature du client"), piece(50, 60, f"mot{i // 20}")]
+                  for i in range(200)]
+        self.assertEqual(set(self.kept(frames)), {f"mot{i}" for i in range(10)})
+
+    def test_a_second_speaker_with_fewer_captions_is_kept(self):
+        frames = [[piece(50, 30, f"haut{i // 10}"), piece(50, 170, f"bas{i // 40}")] for i in range(200)]
+        self.assertEqual({text[:3] for text in self.kept(frames)}, {"hau", "bas"})
+
+    def test_a_short_clip_is_not_filtered(self):
+        frames = [[piece(50, 160, "un seul long sous-titre")] + [piece(50, 60, "BOULANGERIE")] * (i % 10 != 9)
+                  for i in range(50)]
+        self.assertEqual(set(self.kept(frames)), {"un seul long sous-titre", "BOULANGERIE"})
+
+    def test_no_text_gives_no_piece(self):
+        self.assertEqual(subtitles.keep_captions([[], []], self.SHAPE), [[], []])
 
 
 class ReadSubtitlesTests(unittest.TestCase):

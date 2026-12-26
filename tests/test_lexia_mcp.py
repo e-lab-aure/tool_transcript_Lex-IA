@@ -100,6 +100,7 @@ class LexiaToolTests(unittest.TestCase):
         self.assertEqual(result["etat"], "done")
         self.assertEqual(sorted(Path(f).suffix for f in result["fichiers"]), [".json", ".srt", ".txt"])
         self.assertEqual(result["texte"], "00:00 Bonjour à tous")
+        self.assertEqual(result["titre"], "Mon titre")
         self.assertTrue(Path(result["dossier"]).name.endswith("_Mon_titre"))
         self.assertEqual(Path(result["dossier"]).parent, self.output)
         srt = next(Path(f) for f in result["fichiers"] if f.endswith(".srt")).read_text(encoding="utf-8")
@@ -142,7 +143,7 @@ class LexiaToolTests(unittest.TestCase):
         upload = self.fake.uploads["/transcribe-file"]
         self.assertIn('filename="réunion.wav"'.encode(), upload)
         self.assertIn(b'name="diarize"\r\n\r\ntrue', upload)
-        with self.assertRaisesRegex(lexia_mcp.LexiaError, "introuvable"):
+        with self.assertRaisesRegex(lexia_mcp.LexiaError, "introuvable.*Donnez un lien ou le chemin"):
             lexia_mcp.transcrire(str(local) + ".absent")
 
     def test_downloading_a_video_saves_it_in_the_output_folder(self):
@@ -158,7 +159,8 @@ class LexiaToolTests(unittest.TestCase):
                 lexia_mcp.suivre(str(uuid.uuid4()))
 
     def test_expired_task_is_reported_without_retrying(self):
-        with self.assertRaisesRegex(lexia_mcp.LexiaError, "Tâche introuvable ou expirée sur LEX-IA."):
+        with self.assertRaisesRegex(lexia_mcp.LexiaError,
+                                    "Tâche introuvable ou expirée sur LEX-IA .*relancez l'outil qui l'a créée"):
             lexia_mcp.suivre(str(uuid.uuid4()))
         self.assertEqual(self.fake.status_calls, 1)
 

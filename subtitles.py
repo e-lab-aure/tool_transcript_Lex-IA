@@ -47,12 +47,15 @@ STATIC_RUNS = 5
 STATIC_GAP = 3           # images sans le texte qui separent deux apparitions
 VARIANT_SIMILARITY = 0.6  # lectures voisines d'un meme decor ("RIS", "AIS", "CAIS")
 
-# Bandes des sous-titres : une video place ses sous-titres aux memes hauteurs et les change
-# toutes les une a trois secondes, alors qu'un document filme s'etale sur plusieurs lignes et
-# reste affiche toute une scene. On garde les bandes ou du texte apparait souvent, au moins
-# 30 % de la plus active, et leurs voisines (mesure : docs/evaluation-ocr.md).
+# Bandes des sous-titres : une video place ses sous-titres aux memes hauteurs et en affiche
+# des dizaines, alors qu'un document filme s'etale sur plusieurs lignes qui ne changent pas.
+# On compte par bande les textes differents qui ont au moins une lettre (un chrono ou un
+# compteur n'en a pas) et on garde les bandes qui en ont au moins 20 % de la plus riche, avec
+# leurs voisines. Sous 8 textes dans la plus riche (extrait court, long carton), rien n'est
+# ecarte : trop peu pour distinguer les sous-titres du decor (mesure : docs/evaluation-ocr.md).
 CAPTION_ROW = 0.05
-CAPTION_SHARE = 0.3
+CAPTION_SHARE = 0.2
+CAPTION_MIN_TEXTS = 8
 
 OCR_LABEL = "PaddleOCR PP-OCRv5 latin (RapidOCR 3.10.1)"
 
@@ -298,20 +301,22 @@ def _row(box, shape: tuple[int, int]) -> int:
     return round(cy / shape[0] / CAPTION_ROW)
 
 
-def caption_rows(frames: list[list], shape: tuple[int, int]) -> set[int]:
-    """Bandes horizontales ou du texte apparait souvent, avec leurs voisines : celles des sous-titres."""
-    births, seen = Counter(), set()
-    for pieces in frames:
-        now = {(_row(box, shape), normalize(text)) for box, text, _ in pieces}
-        births.update(row for row, _ in now - seen)
-        seen = now
-    if not births:
-        return set()
-    top = max(births.values())
-    return {row + step for row, count in births.items() if count >= CAPTION_SHARE * top for step in (-1, 0, 1)}
+def caption_rows(frames: list[list], shape: tuple[int, int]) -> set[int] | None:
+    """Bandes horizontales riches en textes differents, avec leurs voisines : celles des sous-titres.
+
+    None quand la bande la plus riche a trop peu de textes pour trancher.
+    """
+    texts = {(_row(box, shape), normalize(text))
+             for pieces in frames for box, text, _ in pieces if any(char.isalpha() for char in text)}
+    counts = Counter(row for row, _ in texts)
+    if not counts or max(counts.values()) < CAPTION_MIN_TEXTS:
+        return None
+    top = max(counts.values())
+    return {row + step for row, count in counts.items() if count >= CAPTION_SHARE * top for step in (-1, 0, 1)}
 
 
 def keep_caption_rows(pieces: list, rows: set[int], shape: tuple[int, int]) -> list:
+    """Morceaux places dans les bandes des sous-titres."""
     return [piece for piece in pieces if _row(piece[0], shape) in rows]
 
 
@@ -324,6 +329,8 @@ def keep_captions(frames: list[list], shape: tuple[int, int]) -> list[list]:
     static = static_text(frames, shape)
     frames = [drop_static(found, static, shape) for found in frames]
     rows = caption_rows(frames, shape)
+    if rows is None:
+        return frames
     return [keep_caption_rows(found, rows, shape) for found in frames]
 
 
