@@ -580,6 +580,14 @@ class SubtitleJobTests(unittest.TestCase):
         self.assertTrue(app._subtitle_srt(cues).startswith(
             "1\n00:00:00,000 --> 00:00:01,000\nBonjour à tous\n\n2\n00:00:01,200 --> 00:00:02,000\n"))
 
+    def test_back_to_back_captions_still_break_at_sentences_and_every_10_seconds(self):
+        cues = [{"start": 0, "end": 1, "text": "Fin de phrase."}, {"start": 1.1, "end": 2, "text": "Nouvelle"}]
+        cues += [{"start": 2 + i, "end": 3 + i, "text": f"mot{i}"} for i in range(12)]
+        self.assertEqual(app._subtitle_transcript(cues).splitlines(), [
+            "00:00 Fin de phrase.",
+            "00:01 Nouvelle mot0 mot1 mot2 mot3 mot4 mot5 mot6 mot7 mot8 mot9",
+            "00:12 mot10 mot11"])
+
     def test_reading_a_downloaded_video_copies_it_and_survives_a_restart(self):
         video_id, video = self.video_job()
         response, read = self.read({"video_job_id": video_id, "zone": "bas"})

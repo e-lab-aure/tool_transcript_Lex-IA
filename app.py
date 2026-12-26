@@ -1273,17 +1273,24 @@ def run_video_download(job_id: str, url: str, quality: str) -> None:
 # Image seule, 720 sur le petit cote : "height<=720" ne garderait que du 360x640 sur une video verticale.
 SUBTITLE_VIDEO_FORMAT = ["-f", "bv*/b", "-S", "res:720,vcodec:h264,ext:mp4"]
 SUBTITLE_JOIN_SECS = 1.5  # en dessous, deux morceaux de sous-titre se suivent dans une meme phrase
+SUBTITLE_LINE_SECS = 10   # sous-titres sans pause ni ponctuation : une ligne horodatee au plus toutes les 10 s
 
 
 def _subtitle_transcript(cues: list[dict]) -> str:
-    """Releve continu : les morceaux proches sont joints en une ligne, precedee de son heure."""
-    lines, last_end = [], None
+    """Releve continu : les morceaux proches sont joints en une ligne, precedee de son heure.
+
+    Une ligne s'arrete a une pause, a une fin de phrase ou apres SUBTITLE_LINE_SECS.
+    """
+    lines, last = [], None
     for cue in cues:
-        if lines and cue["start"] - last_end < SUBTITLE_JOIN_SECS:
+        if (lines and cue["start"] - last["end"] < SUBTITLE_JOIN_SECS
+                and not last["text"].endswith((".", "!", "?"))
+                and cue["start"] - line_start < SUBTITLE_LINE_SECS):
             lines[-1] += " " + cue["text"]
         else:
             lines.append(f"{_clock(cue['start'])} {cue['text']}")
-        last_end = cue["end"]
+            line_start = cue["start"]
+        last = cue
     return "\n".join(lines)
 
 
