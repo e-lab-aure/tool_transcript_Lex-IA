@@ -130,3 +130,10 @@ Un moment de plus sur 15 ne justifie pas une règle de plus, et le filtre
 risquerait d'écarter les mots mis en valeur en plus gros. Pour ce type de
 vidéo, le relevé garde du texte de décor : le recouper avec la transcription
 de l'audio reste le meilleur moyen de le trier.
+
+Un filtre sur le centrage (garder le texte proche du milieu de l'image) a été
+mesuré de la même façon : XR-QCIZaJtc passe de 1/15 à 4/15 en ne gardant que le
+texte à moins de 8 % du centre, les deux autres vidéos ne changent pas. Il
+reste plus de 130 sous-titres sur XR-QCIZaJtc, donc l'essentiel du décor, et
+le filtre perdrait les sous-titres alignés à gauche et les lignes que le moteur
+coupe en deux morceaux. Il est écarté aussi.
