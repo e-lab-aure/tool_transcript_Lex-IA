@@ -81,9 +81,32 @@ aucune version figée : selon la règle de la conception, il est retenu.
 Entre ses deux variantes, **PP-OCRv5 latin** est la plus rapide, la plus légère
 et au moins aussi juste ; le français et l'anglais suffisent ici.
 
-Le défaut qui reste le plus visible est le texte de décor dans la zone lue : un
-filtre écarte le texte qui reste au même endroit pendant la plus grande partie
-de la vidéo (le tee-shirt "PARIS"), mais pas un document filmé qui change.
+## Filtre du texte de décor
+
+Le texte de décor reste le défaut le plus visible. Mesuré sur les morceaux lus
+et leur position (grille de 10 x 10) :
+
+- les lettres du tee-shirt "PARIS" reviennent au même endroit sur 76 à 90 % de la
+  vidéo, en 5 à 19 apparitions séparées ("RIS", "AIS", "CAIS", "SIH") ;
+- un vrai sous-titre qui revient dans l'histoire ("ton colis de", "situation
+  financière") n'apparaît que 2 ou 3 fois ;
+- un sous-titre stable comme "stop trying to look rich" reste 22 % de la vidéo,
+  en une seule fois : la durée seule ne distingue pas le décor.
+
+Règle retenue : un texte est du décor s'il couvre au moins la moitié de la vidéo
+au même endroit, en au moins 5 apparitions séparées ; ses lectures voisines au
+même endroit sont écartées avec lui.
+
+| Vidéo | Exact avant | Exact après | Sous-titres avant | Après |
+|---|---|---|---|---|
+| XR (FR) | 1 | 1 | 142 | 142 |
+| pBJS4 (FR) | 0 | 10 | 48 | 31 |
+| zJzr (EN) | 13 | 13 | 6 | 6 |
+
+Sur pBJS4, quatre des cinq instants restants tombent sur une image floue de
+transition et le moteur rend un sous-titre juste ; le cinquième est lu tronqué
+("RAS" pour "RASSURANTS"). Le décor de la vidéo XR (documents, chiffres) change
+de scène en scène : le filtre ne le retire pas, et il reste dans le relevé.
 
 EasyOCR et ses dépendances ont été désinstallés après la mesure ; le script ne
 propose plus que les deux variantes de PaddleOCR.

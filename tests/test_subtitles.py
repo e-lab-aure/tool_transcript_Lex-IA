@@ -4,8 +4,28 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 import subtitles
+
+
+# La police integree a Pillow n'a pas les lettres accentuees.
+BOLD_FONT = "C:/Windows/Fonts/arialbd.ttf"
+
+
+def cuda_available() -> bool:
+    try:
+        import torch
+    except ImportError:
+        return False
+    return torch.cuda.is_available()
+
+
+def piece(cx, cy, text, confidence=0.9, size=20):
+    """Morceau lu centre en (cx, cy), en pixels, comme le rend le moteur."""
+    half = size / 2
+    return ([[cx - 40, cy - half], [cx + 40, cy - half], [cx + 40, cy + half], [cx - 40, cy + half]],
+            text, confidence)
 
 
 def make_video(path: Path, size: str = "360x640", seconds: int = 3) -> Path:
@@ -118,8 +138,72 @@ class JoinLinesTests(unittest.TestCase):
         self.assertEqual(text, "Bonjour tous on y va")
         self.assertAlmostEqual(confidence, 0.8)
 
+    def test_spaces_inside_a_piece_are_collapsed(self):
+        box = [[0, 0], [50, 0], [50, 20], [0, 20]]
+        self.assertEqual(subtitles.join_lines([(box, " Bonjour  à   tous ", 0.9)])[0], "Bonjour à tous")
+
     def test_nothing_read_gives_an_empty_text(self):
         self.assertEqual(subtitles.join_lines([]), ("", 0.0))
+
+
+class StaticTextTests(unittest.TestCase):
+    SHAPE = (200, 100)  # hauteur, largeur
+
+    def frames(self, shirt_frames, caption_frames, total=100):
+        return [[piece(50, 40, "PARIS" if i % 2 else "PARI")] * (i in shirt_frames)
+                + [piece(50, 120, "Bonjour")] * (i in caption_frames) for i in range(total)]
+
+    def test_text_back_in_place_all_along_is_dropped_with_its_variants(self):
+        shirt = {i for i in range(100) if i % 10 < 5}            # 10 apparitions sur toute la video
+        caption = set(range(10, 30)) | set(range(80, 90))        # un sous-titre qui revient une fois
+        frames = self.frames(shirt, caption)
+        static = subtitles.static_text(frames, self.SHAPE)
+        kept = [subtitles.drop_static(pieces, static, self.SHAPE) for pieces in frames]
+        self.assertEqual({p[1] for pieces in kept for p in pieces}, {"Bonjour"})
+
+    def test_text_in_place_for_less_than_half_the_video_is_kept(self):
+        shirt = {i for i in range(40) if i % 8 < 4}              # 5 apparitions, sur 40 % de la video
+        frames = self.frames(shirt, set())
+        self.assertEqual(subtitles.static_text(frames, self.SHAPE), set())
+
+    def test_a_caption_shown_once_for_most_of_the_video_is_kept(self):
+        frames = self.frames(set(), set(range(0, 90)))
+        self.assertEqual(subtitles.static_text(frames, self.SHAPE), set())
+
+
+class ReadSubtitlesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.video = make_video(Path(cls.tmp.name) / "vertical.mp4")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_reading_calls_the_engine_only_on_changed_frames(self):
+        calls = []
+
+        def engine(frame):
+            calls.append(frame)
+            return [piece(180, 100, "ON Y VA")] if frame.mean() > 10 else []
+
+        cues = subtitles.read_subtitles(self.video, "bas", engine=engine)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([(round(c.start, 1), round(c.end, 1), c.text) for c in cues], [(1.0, 2.0, "ON Y VA")])
+
+    def test_progress_reports_the_seconds_read(self):
+        seen = []
+        subtitles.read_subtitles(self.video, "bas", engine=lambda frame: [], progress=seen.append)
+        self.assertEqual(seen[-1], 3.0)
+
+    @unittest.skipUnless(cuda_available() and Path(BOLD_FONT).is_file(), "carte graphique ou police absente")
+    def test_real_engine_reads_a_rendered_caption(self):
+        image = Image.new("L", (720, 240), 0)
+        ImageDraw.Draw(image).text((40, 80), "Bonjour à tous", fill=255, font=ImageFont.truetype(BOLD_FONT, 64))
+        text, confidence = subtitles.join_lines(subtitles.ocr_engine()(np.asarray(image)))
+        self.assertEqual(subtitles.normalize(text), "bonjour à tous")
+        self.assertGreater(confidence, 0.5)
 
 
 if __name__ == "__main__":

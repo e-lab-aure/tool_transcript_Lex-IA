@@ -13,27 +13,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import subtitles  # noqa: E402
 
 
-def rapidocr_engine(version: str):
+def ppocr_v6_engine():
+    """Variante mesuree puis ecartee : detection et reconnaissance PP-OCRv6 multilingues."""
     import torch  # noqa: F401  charge les DLL CUDA 12 de PyTorch, reutilisees par ONNX Runtime
-    from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
+    from rapidocr import RapidOCR
 
-    params = {"EngineConfig.onnxruntime.use_cuda": True, "Global.log_level": "warning"}
-    if version == "v5":
-        params.update({"Rec.ocr_version": OCRVersion.PPOCRV5, "Rec.lang_type": LangRec.LATIN,
-                       "Rec.model_type": ModelType.MOBILE})
-    reader = RapidOCR(params=params)
+    reader = RapidOCR(params={"EngineConfig.onnxruntime.use_cuda": True, "Global.log_level": "warning"})
 
     def read(frame):
         result = reader(np.stack([frame] * 3, axis=-1))
         if result.txts is None:
-            return "", 0.0
-        return subtitles.join_lines(list(zip(result.boxes.tolist(), result.txts, result.scores)))
+            return []
+        return list(zip(result.boxes.tolist(), result.txts, (float(score) for score in result.scores)))
 
     return read
 
 
 # EasyOCR, mesure aussi (docs/evaluation-ocr.md), a ete retire avec son paquet.
-ENGINES = {"rapidocr": lambda: rapidocr_engine("v6"), "rapidocr-v5": lambda: rapidocr_engine("v5")}
+ENGINES = {"rapidocr": ppocr_v6_engine, "rapidocr-v5": subtitles.ocr_engine}
 
 
 class GpuMemory:
@@ -69,22 +66,22 @@ def main():
 
     memory = GpuMemory()
     loaded = time.perf_counter()
-    engine = ENGINES[args.engine]()
+    read = ENGINES[args.engine]()
+    reads = 0
+
+    def engine(frame):
+        nonlocal reads
+        reads += 1
+        return read(frame)
+
     began = time.perf_counter()
-    readings, previous, last, reads = [], None, ("", 0.0), 0
-    for moment, frame in subtitles.sample_frames(args.video, args.zone):
-        if subtitles.changed(previous, frame):
-            last = engine(frame)
-            reads += 1
-        previous = frame
-        readings.append(subtitles.Reading(moment, *last))
+    cues = subtitles.read_subtitles(args.video, args.zone, engine=engine)
     elapsed = time.perf_counter() - began
-    cues = subtitles.merge_readings(readings)
     used = memory.stop()
 
     for cue in cues:
         print(f"{int(cue.start // 60):02d}:{cue.start % 60:04.1f} - {cue.end % 60:04.1f}  {cue.text}")
-    print(f"\n{len(cues)} sous-titres, {reads} images lues sur {len(readings)}, "
+    print(f"\n{len(cues)} sous-titres, {reads} images lues, "
           f"lecture {elapsed:.1f} s (chargement {began - loaded:.1f} s), memoire GPU +{used} Mio")
 
 

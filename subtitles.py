@@ -6,13 +6,14 @@ en sous-titres horodates.
 """
 
 import difflib
+import functools
 import json
 import re
 import subprocess
 import threading
 import time
-from collections import Counter, namedtuple
-from collections.abc import Iterator
+from collections import Counter, defaultdict, namedtuple
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +35,17 @@ MAX_WIDTH = 720
 FINGERPRINT_WIDTH = 64
 CHANGE_THRESHOLD = 4.0  # ecart moyen sur 0-255 entre deux empreintes
 SIMILARITY = 0.8        # au-dessus, deux lectures sont le meme texte mal lu
+
+# Texte de decor : revient au meme endroit sur au moins la moitie de la video, en au moins
+# 5 apparitions separees (un tee-shirt masque par moments). Un vrai sous-titre repete
+# dans une video n'apparait que 2 ou 3 fois (mesure : docs/evaluation-ocr.md).
+STATIC_CELLS = 10        # grille de positions, en dixiemes de largeur et de hauteur
+STATIC_SPAN = 0.5
+STATIC_RUNS = 5
+STATIC_GAP = 3           # images sans le texte qui separent deux apparitions
+VARIANT_SIMILARITY = 0.6  # lectures voisines d'un meme decor ("RIS", "AIS", "CAIS")
+
+OCR_LABEL = "PaddleOCR PP-OCRv5 latin (RapidOCR 3.10.1)"
 
 Reading = namedtuple("Reading", "time text confidence")
 Cue = namedtuple("Cue", "start end text")
@@ -201,5 +213,85 @@ def join_lines(pieces) -> tuple[str, float]:
             lines.append(line)
             line = [piece]
     lines.append(line)
-    text = " ".join(piece[3] for row in lines for piece in sorted(row, key=lambda p: p[2]))
+    text = " ".join(" ".join(piece[3] for row in lines for piece in sorted(row, key=lambda p: p[2])).split())
     return text, sum(piece[4] for piece in placed) / len(placed)
+
+
+@functools.cache
+def ocr_engine() -> Callable[[np.ndarray], list]:
+    """Moteur de lecture charge une fois sur la carte graphique ; rend les morceaux (boite, texte, confiance)."""
+    import torch  # noqa: F401  charge les DLL CUDA 12 de PyTorch, reutilisees par ONNX Runtime
+    from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
+
+    reader = RapidOCR(params={
+        "EngineConfig.onnxruntime.use_cuda": True, "Global.log_level": "warning",
+        "Rec.ocr_version": OCRVersion.PPOCRV5, "Rec.lang_type": LangRec.LATIN, "Rec.model_type": ModelType.MOBILE,
+    })
+
+    def read(frame: np.ndarray) -> list:
+        result = reader(np.stack([frame] * 3, axis=-1))
+        if result.txts is None:
+            return []
+        return list(zip(result.boxes.tolist(), result.txts, (float(score) for score in result.scores)))
+
+    return read
+
+
+def _cell(box, shape: tuple[int, int]) -> tuple[int, int]:
+    height, width = shape
+    cx = sum(point[0] for point in box) / len(box)
+    cy = sum(point[1] for point in box) / len(box)
+    return round(cx / width * STATIC_CELLS), round(cy / height * STATIC_CELLS)
+
+
+def static_text(frames: list[list], shape: tuple[int, int]) -> set[tuple[int, int, str]]:
+    """Textes de decor (case, texte normalise) parmi les morceaux lus image par image."""
+    seen = defaultdict(list)
+    for index, pieces in enumerate(frames):
+        for box, text, _ in pieces:
+            seen[(*_cell(box, shape), normalize(text))].append(index)
+    static = set()
+    for key, indices in seen.items():
+        runs = 1 + sum(1 for a, b in zip(indices, indices[1:]) if b - a > STATIC_GAP)
+        if runs >= STATIC_RUNS and indices[-1] - indices[0] + 1 >= STATIC_SPAN * len(frames):
+            static.add(key)
+    return static
+
+
+def drop_static(pieces: list, static: set[tuple[int, int, str]], shape: tuple[int, int]) -> list:
+    """Retire les morceaux de decor et leurs lectures voisines au meme endroit."""
+    if not static:
+        return pieces
+    kept = []
+    for piece in pieces:
+        cell, text = _cell(piece[0], shape), normalize(piece[1])
+        if not any(cell == (x, y) and (decor == text or difflib.SequenceMatcher(None, decor, text).ratio()
+                                       >= VARIANT_SIMILARITY) for x, y, decor in static):
+            kept.append(piece)
+    return kept
+
+
+def read_subtitles(path: Path, zone: str, start: float = 0, end: float | None = None,
+                   engine: Callable[[np.ndarray], list] | None = None,
+                   progress: Callable[[float], None] | None = None) -> list[Cue]:
+    """Releve des sous-titres incrustes ; seules les images qui changent passent au moteur."""
+    engine = engine or ocr_engine()
+    times, frames, pieces, previous, reported = [], [], [], None, 0
+    for moment, frame in sample_frames(path, zone, start, end):
+        if changed(previous, frame):
+            pieces = engine(frame)
+        previous = frame
+        times.append(moment)
+        frames.append(pieces)
+        if progress and int(moment - start) > reported:
+            reported = int(moment - start)
+            progress(float(reported))
+    if progress:
+        progress(len(times) / SAMPLE_FPS)
+    if not frames:
+        return []
+    shape = previous.shape
+    static = static_text(frames, shape)
+    readings = [Reading(moment, *join_lines(drop_static(found, static, shape)))
+                for moment, found in zip(times, frames)]
+    return merge_readings(readings)
