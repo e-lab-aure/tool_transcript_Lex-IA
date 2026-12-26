@@ -1321,7 +1321,8 @@ def run_subtitles(job_id: str, video_path: Path, options: dict) -> None:
             with gpu_lock:
                 cues = subtitles.read_subtitles(
                     video_path, options["zone"], options["clip_start"], options["clip_end"],
-                    progress=lambda seconds: job.update(processed_secs=seconds))
+                    progress=lambda seconds: job.update(processed_secs=seconds),
+                    hint=lambda zone: job.update(zone_hint=zone))
         except subtitles.SubtitleError as exc:
             _fail_job(job_id, str(exc))
             return

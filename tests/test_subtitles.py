@@ -228,6 +228,25 @@ class CaptionRowsTests(unittest.TestCase):
                   for i in range(50)]
         self.assertEqual(set(self.kept(frames)), {"un seul long sous-titre", "BOULANGERIE"})
 
+    def test_text_kept_outside_the_main_caption_zone_gives_a_zone_hint(self):
+        frames = [[piece(50, 160, f"mot{i // 5}"), piece(50, 40, f"doc{i // 25}")] for i in range(100)]
+        hints = []
+        subtitles.keep_captions(frames, self.SHAPE, hint=hints.append)
+        self.assertEqual(hints, ["bas"])
+
+    def test_no_zone_hint_when_the_kept_text_fits_one_zone(self):
+        document = [piece(50, 40, "Fait à : Paris"), piece(50, 60, "Signature")]
+        frames = [[piece(50, 160, f"mot{i // 5}")] + document * (20 <= i < 60) for i in range(100)]
+        hints = []
+        subtitles.keep_captions(frames, self.SHAPE, hint=hints.append)
+        self.assertEqual(hints, [])
+
+    def test_no_zone_hint_when_captions_are_as_rich_in_two_places(self):
+        frames = [[piece(50, 40, f"haut{i // 5}"), piece(50, 160, f"bas{i // 5}")] for i in range(100)]
+        hints = []
+        subtitles.keep_captions(frames, self.SHAPE, hint=hints.append)
+        self.assertEqual(hints, [])
+
     def test_no_text_gives_no_piece(self):
         self.assertEqual(subtitles.keep_captions([[], []], self.SHAPE), [[], []])
 

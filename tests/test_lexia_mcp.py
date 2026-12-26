@@ -22,6 +22,7 @@ class FakeLexia:
         self.status_calls = 0
         self.error = None
         self.empty = False
+        self.zone_hint = None
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -66,6 +67,8 @@ class FakeLexia:
                     status.update(transcript="00:00 Bonjour à tous", video_ext="mp4",
                                   subtitles=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous"}],
                                   segments=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous", "speaker": "Anne"}])
+                if done and fake.zone_hint:
+                    status.update(zone_hint=fake.zone_hint)
                 if done and fake.empty:
                     status.update(transcript="", subtitles=[])
                 self.reply(200, status)
@@ -105,6 +108,13 @@ class LexiaToolTests(unittest.TestCase):
         self.assertEqual(Path(result["dossier"]).parent, self.output)
         srt = next(Path(f) for f in result["fichiers"] if f.endswith(".srt")).read_text(encoding="utf-8")
         self.assertTrue(srt.startswith("1\n00:00:00,000 --> 00:00:01,000\nBonjour à tous\n"))
+
+    def test_a_zone_hint_is_given_to_the_agent(self):
+        self.assertNotIn("zone_conseillee", lexia_mcp.lire_sous_titres("https://a.b/v"))
+        self.fake.zone_hint = "bas"
+        result = lexia_mcp.lire_sous_titres("https://a.b/v")
+        self.assertEqual(result["zone_conseillee"], "bas")
+        self.assertIn('zone="bas"', result["conseil"])
 
     def test_a_video_without_captions_is_said_plainly(self):
         self.fake.empty = True
@@ -180,6 +190,40 @@ class LexiaToolTests(unittest.TestCase):
         self.assertIn("Réunion", folder.name)
         again = lexia_mcp._output_folder("../..\\Réunion: 🎉 *test*", "subtitles", "abcdef12-0000")
         self.assertNotEqual(again, folder)
+
+
+class CompareTests(unittest.TestCase):
+    setUp, tearDown = LexiaToolTests.setUp, LexiaToolTests.tearDown
+
+    def job(self, kind, polls=5):
+        job_id = str(uuid.uuid4())
+        self.fake.jobs[job_id] = {"kind": kind, "polls": polls}
+        return job_id
+
+    def test_screen_and_voice_are_aligned_and_saved_with_the_captions(self):
+        result = lexia_mcp.comparer(self.job("subtitles"), self.job("transcription"))
+        self.assertEqual(result["texte"], "00:00 voix (Anne) : Bonjour à tous\n      écran : Bonjour à tous")
+        self.assertEqual([Path(f).name for f in result["fichiers"]], ["comparaison.txt"])
+        self.assertEqual(Path(result["fichiers"][0]).read_text(encoding="utf-8"), result["texte"])
+
+    def test_text_shown_without_speech_is_kept_on_its_own_line(self):
+        lines = lexia_mcp._compare([{"start": 0.0, "end": 1.0, "text": "Bonjour"}, {"start": 5.0, "end": 6.0, "text": "FIN"}],
+                                   [{"start": 0.0, "end": 1.2, "text": "Bonjour", "speaker": None}])
+        self.assertEqual(lines, "00:00 voix : Bonjour\n      écran : Bonjour\n00:05 écran seul : FIN")
+
+    def test_a_caption_goes_with_the_sentence_it_overlaps_most(self):
+        lines = lexia_mcp._compare([{"start": 1.8, "end": 3.0, "text": "deux"}],
+                                   [{"start": 0.0, "end": 2.0, "text": "un"}, {"start": 2.0, "end": 3.0, "text": "deux"}])
+        self.assertEqual(lines, "00:00 voix : un\n      écran : -\n00:02 voix : deux\n      écran : deux")
+
+    def test_the_two_tasks_must_be_of_the_right_kinds(self):
+        with self.assertRaisesRegex(lexia_mcp.LexiaError, "transcription"):
+            lexia_mcp.comparer(self.job("subtitles"), self.job("subtitles"))
+
+    def test_an_unfinished_task_asks_for_suivre(self):
+        self.fake.finish_after_polls = 10_000
+        with self.assertRaisesRegex(lexia_mcp.LexiaError, "suivre"):
+            lexia_mcp.comparer(self.job("subtitles", 0), self.job("transcription", 0))
 
 
 class ToolWrapperTests(unittest.TestCase):

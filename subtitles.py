@@ -56,6 +56,10 @@ VARIANT_SIMILARITY = 0.6  # lectures voisines d'un meme decor ("RIS", "AIS", "CA
 CAPTION_ROW = 0.05
 CAPTION_SHARE = 0.2
 CAPTION_MIN_TEXTS = 8
+# Sur l'image entiere, une zone n'est conseillee que si le texte garde hors d'elle a moins de
+# la moitie des textes de la bande la plus riche : sinon c'est sans doute une seconde bande de
+# sous-titres ("Finances" en a deux aussi riches), et la zone la couperait.
+CAPTION_HINT_SHARE = 0.5
 
 OCR_LABEL = "PaddleOCR PP-OCRv5 latin (RapidOCR 3.10.1)"
 
@@ -301,18 +305,35 @@ def _row(box, shape: tuple[int, int]) -> int:
     return round(cy / shape[0] / CAPTION_ROW)
 
 
-def caption_rows(frames: list[list], shape: tuple[int, int]) -> set[int] | None:
-    """Bandes horizontales riches en textes differents, avec leurs voisines : celles des sous-titres.
+def caption_counts(frames: list[list], shape: tuple[int, int]) -> Counter:
+    """Nombre de textes differents, avec au moins une lettre, par bande horizontale."""
+    texts = {(_row(box, shape), normalize(text))
+             for pieces in frames for box, text, _ in pieces if any(char.isalpha() for char in text)}
+    return Counter(row for row, _ in texts)
+
+
+def caption_rows(counts: Counter) -> set[int] | None:
+    """Bandes riches en textes differents, avec leurs voisines : celles des sous-titres.
 
     None quand la bande la plus riche a trop peu de textes pour trancher.
     """
-    texts = {(_row(box, shape), normalize(text))
-             for pieces in frames for box, text, _ in pieces if any(char.isalpha() for char in text)}
-    counts = Counter(row for row, _ in texts)
     if not counts or max(counts.values()) < CAPTION_MIN_TEXTS:
         return None
     top = max(counts.values())
     return {row + step for row, count in counts.items() if count >= CAPTION_SHARE * top for step in (-1, 0, 1)}
+
+
+def caption_zone(counts: Counter, rows: set[int]) -> str | None:
+    """Zone centree sur la bande la plus riche, quand du texte plus pauvre deborde de cette zone.
+
+    Le texte qui deborde est souvent du decor (document filme) : relire dans cette zone
+    l'ecarte, mais ecarte aussi un sous-titre place ailleurs, d'ou un conseil et non un choix.
+    """
+    middle = max(counts, key=counts.get) * CAPTION_ROW
+    zone = min(("haut", "milieu", "bas"), key=lambda name: abs(sum(ZONES[name]) / 2 - middle))
+    low, high = ZONES[zone]
+    outside = [counts[row] for row in rows if counts[row] and not low <= row * CAPTION_ROW <= high]
+    return zone if outside and max(outside) < CAPTION_HINT_SHARE * max(counts.values()) else None
 
 
 def keep_caption_rows(pieces: list, rows: set[int], shape: tuple[int, int]) -> list:
@@ -320,24 +341,33 @@ def keep_caption_rows(pieces: list, rows: set[int], shape: tuple[int, int]) -> l
     return [piece for piece in pieces if _row(piece[0], shape) in rows]
 
 
-def keep_captions(frames: list[list], shape: tuple[int, int]) -> list[list]:
+def keep_captions(frames: list[list], shape: tuple[int, int],
+                  hint: Callable[[str], None] | None = None) -> list[list]:
     """Morceaux de chaque image, sans le decor fixe ni le texte hors des bandes des sous-titres.
 
     Le decor fixe part en premier : ses variantes de lecture ("AIS", "RIS") compteraient
     comme autant d'apparitions et feraient passer sa bande devant celle des sous-titres.
+    hint recoit la zone a conseiller, s'il y en a une.
     """
     static = static_text(frames, shape)
     frames = [drop_static(found, static, shape) for found in frames]
-    rows = caption_rows(frames, shape)
+    counts = caption_counts(frames, shape)
+    rows = caption_rows(counts)
     if rows is None:
         return frames
+    if hint and (zone := caption_zone(counts, rows)):
+        hint(zone)
     return [keep_caption_rows(found, rows, shape) for found in frames]
 
 
 def read_subtitles(path: Path, zone: str, start: float = 0, end: float | None = None,
                    engine: Callable[[np.ndarray], list] | None = None,
-                   progress: Callable[[float], None] | None = None) -> list[Cue]:
-    """Releve des sous-titres incrustes ; seules les images qui changent passent au moteur."""
+                   progress: Callable[[float], None] | None = None,
+                   hint: Callable[[str], None] | None = None) -> list[Cue]:
+    """Releve des sous-titres incrustes ; seules les images qui changent passent au moteur.
+
+    Sur l'image entiere, hint recoit la zone ou relire pour ecarter le decor, s'il y en a une.
+    """
     engine = engine or ocr_engine()
     times, frames, pieces, previous, reported = [], [], [], None, 0
     for moment, frame in sample_frames(path, zone, start, end):
@@ -354,5 +384,5 @@ def read_subtitles(path: Path, zone: str, start: float = 0, end: float | None = 
     if not frames:
         return []
     shape = previous.shape
-    readings = [Reading(moment, *join_lines(found)) for moment, found in zip(times, keep_captions(frames, shape))]
+    readings = [Reading(moment, *join_lines(found)) for moment, found in zip(times, keep_captions(frames, shape, hint if zone == "ecran" else None))]
     return merge_readings(readings)

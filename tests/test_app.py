@@ -619,6 +619,18 @@ class SubtitleJobTests(unittest.TestCase):
         self.assertEqual(read.call_args.args[1:], ("ecran", 5, 20))
         self.assertEqual(self.client.get(f"/status/{response.json['job_id']}").json["duration_secs"], 15)
 
+    def test_the_zone_hint_of_the_reading_reaches_the_status(self):
+        video_id, _ = self.video_job()
+
+        def read(*args, hint=None, **kwargs):
+            hint("bas")
+            return self.CUES
+        with patch.object(app.subtitles, "read_subtitles", side_effect=read), \
+                patch.object(app.subtitles, "video_duration", return_value=30.0):
+            response = self.client.post("/read-subtitles", json={"video_job_id": video_id})
+            app.transcription_queue.join()
+        self.assertEqual(self.client.get(f"/status/{response.json['job_id']}").json["zone_hint"], "bas")
+
     def test_an_extract_starting_after_the_end_fails_instead_of_an_empty_record(self):
         video_id, _ = self.video_job()
         response, read = self.read({"video_job_id": video_id, "clip_start": 40})

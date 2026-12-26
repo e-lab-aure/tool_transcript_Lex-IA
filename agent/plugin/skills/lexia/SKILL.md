@@ -1,6 +1,6 @@
 ---
 name: lexia
-description: Transcrire un audio ou une vidéo, télécharger une vidéo, ou lire le texte incrusté dans une vidéo (sous-titres de TikTok, Reels, Shorts) avec LEX-IA sur ce PC. À utiliser dès qu'il faut le texte d'une vidéo, ce qui s'y dit ou ce qui s'y lit, une transcription, des sous-titres, ou garder une vidéo en local.
+description: Transcrire un audio ou une vidéo, télécharger une vidéo, lire le texte incrusté dans une vidéo (sous-titres de TikTok, Reels, Shorts), ou croiser ce qui s'affiche et ce qui se dit pour en faire la synthèse, avec LEX-IA sur ce PC. À utiliser dès qu'il faut le texte d'une vidéo, ce qui s'y dit ou ce qui s'y lit, une transcription, des sous-titres, un résumé fiable d'une vidéo, ou garder une vidéo en local.
 ---
 
 # LEX-IA
@@ -17,7 +17,33 @@ chaque réponse donne ce dossier et la liste des fichiers.
 | Ce qui se **dit** (audio d'un lien ou d'un fichier local) | `transcrire` |
 | Ce qui se **lit** à l'écran (sous-titres incrustés) | `lire_sous_titres` |
 | Garder la vidéo sur ce PC | `telecharger_video` |
+| Aligner l'écran et la voix d'une même vidéo | `comparer` |
 | Une tâche rendue avec un état autre que `done` | `suivre` |
+
+## Analyser une vidéo : écran, voix et synthèse
+
+Quand on demande ce que dit et montre une vidéo, ou un résumé fiable :
+
+1. `telecharger_video` avec le lien : il rend `tache` et le chemin `video`.
+2. `lire_sous_titres` avec cette `tache`. Si le résultat donne
+   `zone_conseillee`, relancez avec cette zone (toujours la même `tache`) et
+   gardez le relevé le plus propre ; comparez-les s'il y a un doute.
+3. `transcrire` avec le chemin `video` rendu à l'étape 1 (la vidéo n'est pas
+   retéléchargée), `langue` si vous la connaissez.
+4. `comparer` avec la `tache` des sous-titres retenus et celle de la
+   transcription : pour chaque phrase dite, les sous-titres affichés au même
+   moment, puis le texte affiché sans parole (titres, chiffres, documents).
+5. Synthèse, à partir de la comparaison :
+   - ce qui est dit et ce qui est écrit concordent le plus souvent : la voix
+     donne la phrase complète, l'écran l'orthographe des noms, des chiffres et
+     des références (articles de loi, montants, dates) ;
+   - corrigez chaque source par l'autre : l'écran colle des mots
+     (« boutiquebien ») et confond des lettres, la voix déforme les noms
+     propres et les chiffres ;
+   - signalez ce qui n'apparaît que d'un côté (texte affiché sans parole, parole
+     sans sous-titre) et toute contradiction, avec son heure `MM:SS` ;
+   - dites ce que vous n'avez pas pu vérifier (texte de décor douteux, passage
+     illisible).
 
 ## Lire le texte d'une vidéo
 
@@ -27,8 +53,9 @@ chaque réponse donne ce dossier et la liste des fichiers.
 2. `lire_sous_titres` lit l'image entière par défaut. Si le relevé contient du
    texte de décor (documents filmés, chiffres, noms, panneaux), relancez avec la
    zone où sont les sous-titres : `bas` (moitié basse, le cas le plus courant),
-   `milieu` ou `haut`. Sur une vidéo qui filme des documents, la zone `bas`
-   donne un relevé nettement plus propre que l'image entière. Une zone écarte
+   `milieu` ou `haut`. Le résultat de l'image entière donne `zone_conseillee`
+   quand du texte, souvent un document filmé, déborde de la bande principale
+   des sous-titres : relancez avec cette zone. Une zone écarte
    aussi un sous-titre placé ailleurs : comparez avec le relevé de l'image
    entière avant d'en garder un seul.
    Si le relevé est vide ou paraît incomplet alors que la vidéo a des
