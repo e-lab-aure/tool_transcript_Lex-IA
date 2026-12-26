@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import uuid
 import wave
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -16,6 +17,7 @@ import soundfile as sf
 from pyannote.core import Annotation, Segment
 
 import app
+import subtitles
 
 
 def word(start, end, text):
@@ -530,6 +532,135 @@ class AppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 413)
         self.assertTrue(response.is_json)
         self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), "*")
+
+
+class SubtitleJobTests(unittest.TestCase):
+    CUES = [subtitles.Cue(1.0, 2.0, "ON Y VA")]
+
+    def setUp(self):
+        self.client = app.app.test_client()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.patches = [patch.object(app, "JOB_ROOT", self.root)]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in self.patches:
+            item.stop()
+        with patch.object(app, "JOB_ROOT", self.root), patch.object(app, "JOB_TTL", 0):
+            app._purge_jobs()
+        self.tmp.cleanup()
+
+    def video_job(self, status="done", kind="video"):
+        """Tache video terminee, comme apres /download-video."""
+        job_id = str(uuid.uuid4())
+        directory = self.root / job_id
+        directory.mkdir()
+        video = directory / "video.mp4"
+        video.write_bytes(b"video")
+        job = app._new_job("Mon titre", kind=kind)
+        job["status"] = status
+        with app.jobs_lock:
+            app.jobs[job_id] = job
+            app._video_files[job_id] = video
+        return job_id, video
+
+    def read(self, body, cues=CUES, error=None):
+        with patch.object(app.subtitles, "read_subtitles", return_value=cues, side_effect=error) as read, \
+                patch.object(app.subtitles, "video_duration", return_value=3.0):
+            response = self.client.post("/read-subtitles", json=body)
+            app.transcription_queue.join()
+        return response, read
+
+    def test_subtitle_transcript_joins_chunks_closer_than_1_5_seconds(self):
+        cues = [{"start": 0, "end": 1, "text": "Bonjour à tous"}, {"start": 1.2, "end": 2, "text": "on y va"},
+                {"start": 5, "end": 6, "text": "fin"}]
+        self.assertEqual(app._subtitle_transcript(cues), "00:00 Bonjour à tous on y va\n00:05 fin")
+        self.assertTrue(app._subtitle_srt(cues).startswith(
+            "1\n00:00:00,000 --> 00:00:01,000\nBonjour à tous\n\n2\n00:00:01,200 --> 00:00:02,000\n"))
+
+    def test_reading_a_downloaded_video_copies_it_and_survives_a_restart(self):
+        video_id, video = self.video_job()
+        response, read = self.read({"video_job_id": video_id, "zone": "bas"})
+        job_id = response.json["job_id"]
+        status = self.client.get(f"/status/{job_id}").json
+        self.assertEqual((status["kind"], status["status"], status["title"]), ("subtitles", "done", "Mon titre"))
+        self.assertEqual(status["subtitles"], [{"start": 1.0, "end": 2.0, "text": "ON Y VA"}])
+        self.assertEqual(status["transcript"], "00:01 ON Y VA")
+        self.assertEqual(status["model_used"], subtitles.OCR_LABEL)
+        self.assertEqual(read.call_args.args[1], "bas")
+        self.assertNotEqual(read.call_args.args[0], video)
+        self.assertEqual(sorted(path.name for path in (self.root / job_id).iterdir()), [app.RESULT_FILE])
+        self.assertTrue(video.is_file())
+        with self.client.get(f"/subtitles/{job_id}.srt") as srt:
+            self.assertEqual(srt.status_code, 200)
+            self.assertIn("ON Y VA", srt.get_data(as_text=True))
+            self.assertIn("Mon titre.srt", srt.headers["Content-Disposition"])
+        for store in (app.jobs, app.finished_at):
+            store.pop(job_id, None)
+        self.assertEqual(app._restore_results(), 1)
+        self.assertEqual(self.client.get(f"/status/{job_id}").json["subtitles"], status["subtitles"])
+        with self.client.get(f"/subtitles/{job_id}.json") as data:
+            self.assertEqual(data.json, status["subtitles"])
+
+    def test_extract_bounds_reach_the_reading(self):
+        video_id, _ = self.video_job()
+        _, read = self.read({"video_job_id": video_id, "clip_start": 5, "clip_end": 20})
+        self.assertEqual(read.call_args.args[1:], ("ecran", 5, 20))
+
+    def test_video_without_text_finishes_with_an_empty_record(self):
+        video_id, _ = self.video_job()
+        response, _ = self.read({"video_job_id": video_id}, cues=[])
+        status = self.client.get(f"/status/{response.json['job_id']}").json
+        self.assertEqual((status["status"], status["subtitles"], status["transcript"]), ("done", [], ""))
+        self.assertIn("Aucun sous-titre lu.", [entry["msg"] for entry in status["logs"]])
+
+    def test_file_without_video_fails_with_a_clear_message(self):
+        video_id, _ = self.video_job()
+        response, _ = self.read({"video_job_id": video_id}, error=ValueError("Aucune image vidéo dans ce fichier."))
+        status = self.client.get(f"/status/{response.json['job_id']}").json
+        self.assertEqual((status["status"], status["error"]), ("error", "Aucune image vidéo dans ce fichier."))
+
+    def test_read_subtitles_rejects_bad_requests(self):
+        video_id, _ = self.video_job()
+        transcription_id, _ = self.video_job(kind="transcription")
+        running_id, _ = self.video_job(status="downloading")
+        cases = [({}, 400), ({"url": "https://a.b/v", "video_job_id": video_id}, 400),
+                 ({"video_job_id": video_id, "zone": "coin"}, 400), ({"video_job_id": "pas-un-id"}, 400),
+                 ({"video_job_id": 12}, 400), ({"video_job_id": transcription_id}, 409),
+                 ({"video_job_id": running_id}, 409), ({"video_job_id": str(uuid.uuid4())}, 404),
+                 ({"video_job_id": video_id, "clip_start": 5, "clip_end": 2}, 400),
+                 ({"url": "file:///c:/secret.mp4"}, 400)]
+        for body, code in cases:
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post("/read-subtitles", json=body).status_code, code)
+
+    def test_reading_from_a_link_starts_a_download_job(self):
+        with patch.object(app, "_start_job", return_value=("", 200)) as start:
+            self.client.post("/read-subtitles", json={"url": "https://www.youtube.com/shorts/x", "zone": "milieu"})
+        target, args = start.call_args.args
+        self.assertIs(target, app.run_subtitles_from_url)
+        self.assertEqual(args[0], "https://www.youtube.com/shorts/x")
+        self.assertEqual(args[1]["zone"], "milieu")
+        self.assertIs(start.call_args.kwargs["slots"], app.transcription_slots)
+        self.assertEqual(start.call_args.kwargs["job"]["kind"], "subtitles")
+
+    def test_vertical_videos_are_fetched_at_720_by_the_short_side(self):
+        args = app.SUBTITLE_VIDEO_FORMAT
+        self.assertIn("res:720", args[args.index("-S") + 1])
+
+    def test_summary_status_omits_the_subtitles(self):
+        video_id, _ = self.video_job()
+        response, _ = self.read({"video_job_id": video_id})
+        self.assertNotIn("subtitles", self.client.get(f"/status/{response.json['job_id']}?summary=1").json)
+
+    def test_subtitle_files_need_a_finished_subtitle_job(self):
+        video_id, _ = self.video_job()
+        self.assertEqual(self.client.get(f"/subtitles/{video_id}.srt").status_code, 404)
+        self.assertEqual(self.client.get(f"/subtitles/{uuid.uuid4()}.txt").status_code, 404)
+        response, _ = self.read({"video_job_id": video_id})
+        self.assertEqual(self.client.get(f"/subtitles/{response.json['job_id']}.exe").status_code, 404)
 
 
 if __name__ == "__main__":
