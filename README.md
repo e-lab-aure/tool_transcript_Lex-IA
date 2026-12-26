@@ -188,3 +188,59 @@ Les tests locaux utilisent FFmpeg et ne téléchargent aucun modèle :
 ```
 
 Avec Node.js installé, `node tests/test_editor.cjs` vérifie le lecteur, les fusions et le suivi des jobs.
+
+## Lire les sous-titres incrustés
+
+`POST /read-subtitles` lit le texte dessiné dans l'image d'une vidéo, comme les
+sous-titres des TikTok, Reels et Shorts, en français ou en anglais. Le moteur
+PaddleOCR (PP-OCRv5 latin) tourne sur la carte graphique, dans la même file que
+les transcriptions. Le résultat est un relevé horodaté, sans doublon : une phrase
+qui apparaît mot à mot n'est gardée qu'une fois, entière, et les morceaux qui se
+suivent sont recollés en phrases. Il se télécharge en SRT, TXT ou JSON (voir
+[API.md](API.md)).
+
+- **Zone** : l'image entière par défaut. `bas`, `milieu` ou `haut` écartent le
+  texte du décor hors de cette partie de l'image ; les sous-titres de réseaux
+  sociaux tombent le plus souvent dans la moitié basse.
+- Le texte qui reste au même endroit presque toute la vidéo (tee-shirt, logo) est
+  écarté. Le reste du décor dans la zone lue (documents filmés, panneaux) peut
+  apparaître dans le relevé.
+- La mesure qui a fixé le moteur et ces règles est dans
+  [docs/evaluation-ocr.md](docs/evaluation-ocr.md).
+
+## Utiliser LEX-IA depuis un agent
+
+Le serveur d'outils [agent/plugin/lexia_mcp.py](agent/plugin/lexia_mcp.py) donne
+aux agents quatre outils : `transcrire`, `telecharger_video`, `lire_sous_titres`
+et `suivre`. Il parle à LEX-IA sur ce PC seulement : LEX-IA doit tourner.
+
+Prérequis : [uv](https://docs.astral.sh/uv/), qui installe le SDK MCP au premier
+lancement, à part de `.venv`.
+
+**Claude Code** : le dépôt est aussi une place de marché de plugins.
+
+```text
+/plugin marketplace add C:\chemin\vers\tool_LEX-IA
+/plugin install lexia@lex-ia
+```
+
+Le plugin ajoute les outils et une compétence qui explique quand s'en servir.
+
+**Codex** : dans `~/.codex/config.toml`. Le délai de 360 s dépasse les 5 minutes
+qu'attend chaque outil avant de rendre la main à `suivre`.
+
+```toml
+[mcp_servers.lexia]
+command = "uv"
+args = ["run", "--quiet", "--script", "C:\\chemin\\vers\\tool_LEX-IA\\agent\\plugin\\lexia_mcp.py"]
+tool_timeout_sec = 360
+# Pour `codex exec`, qui ne peut pas demander d'approbation :
+# default_tools_approval_mode = "approve"
+```
+
+Variables d'environnement facultatives :
+
+- `LEXIA_URL` : adresse de LEX-IA, `http://127.0.0.1:5000` par défaut ;
+- `LEXIA_OUTPUT_DIR` : dossier des résultats, `%USERPROFILE%\LEX-IA-sorties` par
+  défaut. Chaque résultat y a son sous-dossier `AAAA-MM-JJ_HHMM_<titre>`, qui reste
+  après les 24 heures de LEX-IA.

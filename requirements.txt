@@ -13,4 +13,8 @@ python-dotenv>=1.0.0
 pystray>=0.19.5
 pillow>=10.0.0
 psutil>=5.9.0
+# Lecture des sous-titres incrustes. ONNX Runtime 1.23 vise CUDA 12 et reutilise
+# les bibliotheques CUDA de PyTorch ; les versions suivantes exigent CUDA 13.
+rapidocr==3.10.1
+onnxruntime-gpu==1.23.2
 # Installer PyTorch CUDA et torchaudio via install.bat.

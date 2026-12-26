@@ -351,7 +351,7 @@ speaker intervals used for text attribution. `diarization_raw_turns` contains al
 speaker intervals as `{start, end, speaker}`, including simultaneous speech, and is
 `null` when speaker detection did not complete. `diarization_overlaps` lists the
 `{start, end}` intervals with at least two speakers detected. `?summary=1` omits
-transcript, segments, speakers, diarization data and logs while polling. The summary
+transcript, segments, speakers, diarization data, subtitles and logs while polling. The summary
 includes `processed_secs` when available.
 
 For an excerpt, `source_range` contains `{start, end}` in seconds relative to the
@@ -582,6 +582,54 @@ the segments as displayed (corrected text, speaker names). `job_id` is the
 transcription job. Word timings are added to every segment whose text still
 matches the transcription; a corrected segment seeks to its start. Returns
 `404` when the job or its audio has expired, `400` for an invalid body.
+
+### 17. `POST /read-subtitles` - Read burned-in subtitles of a video
+
+Reads the text drawn into the frames (social-media captions, French or English)
+on the GPU and returns a timed record without duplicates. The job shares the
+transcription queue. From a link, only the video stream is fetched, at 720 pixels
+on its short side (720x1280 for a vertical video).
+
+Body (JSON), exactly one of `url` and `video_job_id`:
+
+| Field          | Type    | Default   | Description |
+|----------------|---------|-----------|-------------|
+| `url`          | string  | -         | `http(s)://` link supported by yt-dlp |
+| `video_job_id` | string  | -         | finished `/download-video` job; its file is linked into the new job, which keeps running if the video job expires |
+| `zone`         | string  | `"ecran"` | `ecran` (whole frame), `haut` (top half), `milieu` (25-75 %), `bas` (bottom half) |
+| `clip_start`   | integer | `0`       | excerpt start, in seconds |
+| `clip_end`     | integer | -         | excerpt end, in seconds |
+
+Returns `{"job_id"}`. Errors: `400` invalid body, `404` video job unknown or
+expired, `409` video job of another kind or not finished, `429` queue full.
+
+The status has `"kind": "subtitles"`, goes through `queued`, `downloading` (link
+only), `reading`, then `done` or `error`. `processed_secs` and `duration_secs`
+cover the excerpt only. An excerpt starting after the end of the video fails
+with an error, not an empty record. When done:
+
+```json
+{
+  "subtitles":  [{ "start": 1.0, "end": 2.1, "text": "Bonjour à tous" }],
+  "transcript": "00:01 Bonjour à tous on y va",
+  "model_used": "PaddleOCR PP-OCRv5 latin (RapidOCR 3.10.1)"
+}
+```
+
+`subtitles` keeps each caption chunk with its own timing, counted from the start
+of the video even for an excerpt. `transcript` joins chunks less than 1.5 s
+apart into one line, prefixed by its time; a line also ends at a sentence end
+and after 10 s. A video without captions finishes `done` with an
+empty list. Text that stays at the same place for most of the video (a T-shirt,
+a logo) is dropped; other background text inside the zone can remain in the
+record. The video itself is not kept: download it first with
+`/download-video` to keep it.
+
+### 18. `GET /subtitles/<job_id>.<srt|txt|json>` - Download the subtitle record
+
+`srt` and `json` keep every chunk with its timing, `txt` is the `transcript`
+text. Returns `404` when the job is not a finished subtitle job or the format
+is unknown.
 
 ## Error Format
 

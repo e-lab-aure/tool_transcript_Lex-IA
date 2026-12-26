@@ -30,6 +30,8 @@ from dotenv import load_dotenv
 from flask import Flask, request, jsonify, send_from_directory, send_file
 from werkzeug.exceptions import HTTPException
 
+import subtitles
+
 load_dotenv(Path(__file__).with_name(".env"))
 
 app = Flask(__name__, static_folder=None)
@@ -1199,12 +1201,12 @@ def _stop_download(proc) -> None:
             app.logger.warning("Impossible d'arrêter un processus du téléchargement")
 
 
-def run_video_download(job_id: str, url: str, quality: str) -> None:
+def _fetch_video(job_id: str, url: str, format_args: list[str],
+                 failure: str = "Téléchargement vidéo impossible. Vérifiez l'URL, la qualité ou la taille.") -> Path | None:
+    """Telecharge la video dans le dossier de la tache ; en cas d'echec, la tache est en erreur et rien n'est rendu."""
     job = jobs[job_id]
-    job["status"] = "downloading"
-    log(job_id, "Téléchargement des flux vidéo et audio.", "step")
     out_dir = _job_directory(job_id)
-    cmd = YTDLP_BIN + _video_format_args(quality) + [
+    cmd = YTDLP_BIN + format_args + [
         "--newline", "--no-colors", "--progress", "--no-simulate", "--max-filesize", "2G",
         "--progress-template", _PROGRESS_TEMPLATE,
         "--print", "before_dl:LEXIA_TITLE %(title)s",
@@ -1244,20 +1246,104 @@ def run_video_download(job_id: str, url: str, quality: str) -> None:
 
     if (proc.returncode != 0 or video_path is None
             or video_path.parent != out_dir.resolve() or not video_path.is_file()):
-        _fail_job(job_id, "Téléchargement vidéo impossible. Vérifiez l'URL, la qualité ou la taille.")
+        _fail_job(job_id, failure)
+        return None
+    if video_path.stat().st_size > 2 * 1024 ** 3:
+        _fail_job(job_id, "La vidéo dépasse la taille maximale de 2 Gio.")
+        return None
+    job["progress"] = {"percent": 100.0, "speed": None, "eta": 0, "stream": stream}
+    return video_path
+
+
+def run_video_download(job_id: str, url: str, quality: str) -> None:
+    job = jobs[job_id]
+    job["status"] = "downloading"
+    log(job_id, "Téléchargement des flux vidéo et audio.", "step")
+    video_path = _fetch_video(job_id, url, _video_format_args(quality))
+    if video_path is None:
         return
     size = video_path.stat().st_size
-    if size > 2 * 1024 ** 3:
-        _fail_job(job_id, "La vidéo dépasse la taille maximale de 2 Gio.")
-        return
-
     _video_files[job_id] = video_path
     log(job_id, "Vidéo prête.", "success")
     job.update(
         status="done", video_available=True, video_ext=video_path.suffix.lstrip("."),
         file_size_mb=round(size / 1024 ** 2, 1),
-        progress={"percent": 100.0, "speed": None, "eta": 0, "stream": stream},
     )
+
+
+# Image seule, 720 sur le petit cote : "height<=720" ne garderait que du 360x640 sur une video verticale.
+SUBTITLE_VIDEO_FORMAT = ["-f", "bv*/b", "-S", "res:720,vcodec:h264,ext:mp4"]
+SUBTITLE_JOIN_SECS = 1.5  # en dessous, deux morceaux de sous-titre se suivent dans une meme phrase
+SUBTITLE_LINE_SECS = 10   # sous-titres sans pause ni ponctuation : une ligne horodatee au plus toutes les 10 s
+
+
+def _subtitle_transcript(cues: list[dict]) -> str:
+    """Releve continu : les morceaux proches sont joints en une ligne, precedee de son heure.
+
+    Une ligne s'arrete a une pause, a une fin de phrase ou apres SUBTITLE_LINE_SECS.
+    """
+    lines, last = [], None
+    for cue in cues:
+        if (lines and cue["start"] - last["end"] < SUBTITLE_JOIN_SECS
+                and not last["text"].endswith((".", "!", "?"))
+                and cue["start"] - line_start < SUBTITLE_LINE_SECS):
+            lines[-1] += " " + cue["text"]
+        else:
+            lines.append(f"{_clock(cue['start'])} {cue['text']}")
+            line_start = cue["start"]
+        last = cue
+    return "\n".join(lines)
+
+
+def _srt_time(seconds: float) -> str:
+    millis = round(seconds * 1000)
+    return f"{millis // 3_600_000:02d}:{millis // 60_000 % 60:02d}:{millis // 1000 % 60:02d},{millis % 1000:03d}"
+
+
+def _subtitle_srt(cues: list[dict]) -> str:
+    return "".join(f"{index}\n{_srt_time(cue['start'])} --> {_srt_time(cue['end'])}\n{cue['text']}\n\n"
+                   for index, cue in enumerate(cues, 1))
+
+
+def run_subtitles(job_id: str, video_path: Path, options: dict) -> None:
+    job = jobs[job_id]
+    try:
+        job["status"] = "reading"
+        log(job_id, "Lecture des sous-titres incrustés.", "step")
+        try:
+            duration = subtitles.video_duration(video_path)
+            start, end = options["clip_start"], options["clip_end"]
+            if start and start >= duration:
+                _fail_job(job_id, "Aucune image dans cet extrait. Vérifiez ses repères de temps.")
+                return
+            # La progression compte depuis le debut de l'extrait.
+            job["duration_secs"] = min(duration, end if end is not None else duration) - start
+            with gpu_lock:
+                cues = subtitles.read_subtitles(
+                    video_path, options["zone"], options["clip_start"], options["clip_end"],
+                    progress=lambda seconds: job.update(processed_secs=seconds))
+        except subtitles.SubtitleError as exc:
+            _fail_job(job_id, str(exc))
+            return
+        found = [{"start": round(cue.start, 2), "end": round(cue.end, 2), "text": cue.text} for cue in cues]
+        log(job_id, f"{len(found)} sous-titres lus." if found else "Aucun sous-titre lu.", "success")
+        job.update(status="done", subtitles=found, transcript=_subtitle_transcript(found),
+                   model_used=subtitles.OCR_LABEL)
+    finally:
+        # La video n'est qu'un intermediaire : le resultat garde seulement le releve.
+        try:
+            video_path.unlink(missing_ok=True)
+        except OSError:
+            app.logger.warning("Suppression impossible de la video du job %s", job_id)
+
+
+def run_subtitles_from_url(job_id: str, url: str, options: dict) -> None:
+    jobs[job_id]["status"] = "downloading"
+    log(job_id, "Téléchargement de la vidéo, image seule.", "step")
+    video_path = _fetch_video(job_id, url, SUBTITLE_VIDEO_FORMAT,
+                              "Aucune vidéo lisible à ce lien : audio seul, image ou lien non pris en charge.")
+    if video_path is not None:
+        run_subtitles(job_id, video_path, options)
 
 
 # ---------------------------------------------------------------------------
@@ -1366,7 +1452,7 @@ def _read_options(data, form=False):
     }
 
 
-def _start_job(target, args, *, slots, job=None, upload=None, source_audio=None):
+def _start_job(target, args, *, slots, job=None, upload=None, source_audio=None, source_video=None):
     if not slots.acquire(blocking=False):
         return jsonify({"error": "Trop de traitements en cours. Réessayez dans un instant."}), 429
     job_id = str(uuid.uuid4())
@@ -1384,11 +1470,20 @@ def _start_job(target, args, *, slots, job=None, upload=None, source_audio=None)
             source = directory / "source.wav"
             convert_to_wav(source_audio, source, MAX_AUDIO_SECONDS + 1)
             args = (source, *args)
+        elif source_video is not None:
+            # Lien dur, sinon copie : la lecture continue meme si la tache video expire dans la file.
+            source = directory / f"video{source_video.suffix}"
+            try:
+                os.link(source_video, source)
+            except OSError:
+                shutil.copy2(source_video, source)
+            args = (source, *args)
         _submit_job(job_id, job or _new_job(), target, args, slots)
     except FileNotFoundError:
         slots.release()
         _remove_job_directory(job_id)
-        return jsonify({"error": "Audio source indisponible ou expiré."}), 404
+        missing = "Vidéo source indisponible ou expirée." if source_video else "Audio source indisponible ou expiré."
+        return jsonify({"error": missing}), 404
     except Exception:
         slots.release()
         _remove_job_directory(job_id)
@@ -1498,7 +1593,7 @@ def status(job_id):
         snapshot.pop("log_count")
     if summary:
         for key in ("transcript", "segments", "speakers", "diarization_turns", "diarization_raw_turns",
-                    "diarization_overlaps", "voice_review"):
+                    "diarization_overlaps", "voice_review", "subtitles"):
             snapshot.pop(key, None)
     return jsonify(snapshot)
 
@@ -1570,6 +1665,71 @@ def download_video_file(job_id):
     safe  = "".join(c if c.isalnum() or c in "- _" else "_" for c in title)
     ext   = os.path.splitext(path)[1] or ".mp4"
     return send_file(path, as_attachment=True, download_name=f"{safe}{ext}")
+
+
+def _read_job_id(value) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except (TypeError, ValueError, AttributeError):
+        raise ValueError("video_job_id invalide.") from None
+
+
+def _read_subtitle_options(data) -> dict:
+    zone = data.get("zone", "ecran")
+    if not isinstance(zone, str) or zone not in subtitles.ZONES:
+        raise ValueError("Zone non supportée : ecran, haut, milieu ou bas.")
+    clip_start = _read_int(data, "clip_start", 0, False, 0, MAX_CLIP_POSITION)
+    clip_end = _read_int(data, "clip_end", None, False, 1, MAX_CLIP_POSITION) if "clip_end" in data else None
+    if clip_end is not None and not 0 < clip_end - clip_start <= MAX_AUDIO_SECONDS:
+        raise ValueError("La fin doit suivre le début. Un extrait peut durer jusqu’à 4 heures.")
+    return {"zone": zone, "clip_start": clip_start, "clip_end": clip_end}
+
+
+@app.route("/read-subtitles", methods=["POST"])
+def read_subtitles():
+    request.max_content_length = 8192
+    try:
+        data = _json_object()
+        options = _read_subtitle_options(data)
+        if ("url" in data) == ("video_job_id" in data):
+            raise ValueError("Donnez soit url, soit video_job_id.")
+        if "url" in data:
+            url = _read_url(data)
+        else:
+            video_id = _read_job_id(data["video_job_id"])
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    job = _new_job(kind="subtitles")
+    if "url" in data:
+        return _start_job(run_subtitles_from_url, (url, options), slots=transcription_slots, job=job)
+    with jobs_lock:
+        video_job = jobs.get(video_id)
+        video_path = _video_files.get(video_id)
+    if video_job is None:
+        return jsonify({"error": "Vidéo introuvable ou expirée."}), 404
+    if video_job["kind"] != "video" or video_job["status"] != "done":
+        return jsonify({"error": "Une vidéo téléchargée et terminée est nécessaire."}), 409
+    if video_path is None or not video_path.is_file():
+        return jsonify({"error": "Vidéo introuvable ou expirée."}), 404
+    job["title"] = video_job["title"]
+    return _start_job(run_subtitles, (options,), slots=transcription_slots, job=job, source_video=video_path)
+
+
+@app.route("/subtitles/<uuid:job_id>.<fmt>")
+def subtitle_file(job_id, fmt):
+    job = jobs.get(str(job_id))
+    if job is None or job["kind"] != "subtitles" or job["status"] != "done" or fmt not in ("srt", "txt", "json"):
+        return jsonify({"error": "Relevé de sous-titres non disponible"}), 404
+    cues = job["subtitles"]
+    safe = "".join(c if c.isalnum() or c in "- _" else "_" for c in job.get("title") or "sous-titres")
+    if fmt == "json":
+        body, mimetype = json.dumps(cues, ensure_ascii=False, indent=1), "application/json"
+    else:
+        body = _subtitle_srt(cues) if fmt == "srt" else _subtitle_transcript(cues)
+        mimetype = "application/x-subrip" if fmt == "srt" else "text/plain"
+    return send_file(io.BytesIO(body.encode("utf-8")), as_attachment=True, download_name=f"{safe}.{fmt}",
+                     mimetype=f"{mimetype}; charset=utf-8")
 
 
 @app.route("/transcribe-file", methods=["POST"])
