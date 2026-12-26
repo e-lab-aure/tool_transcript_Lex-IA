@@ -110,3 +110,23 @@ de scène en scène : le filtre ne le retire pas, et il reste dans le relevé.
 
 EasyOCR et ses dépendances ont été désinstallés après la mesure ; le script ne
 propose plus que les deux variantes de PaddleOCR.
+
+## Filtre sur la hauteur du texte (essayé, écarté)
+
+Idée : les sous-titres d'une vidéo gardent la même hauteur de lettres. On
+écarte le texte nettement plus petit ou plus grand que la hauteur la plus
+fréquente. Rejouée sur les lectures gardées des trois vidéos, avec les mêmes
+15 moments de référence (zone `bas`) :
+
+| Filtre (hauteur gardée / hauteur la plus fréquente) | XR-QCIZaJtc | pBJS4PscRLA | zJzr3WJrtkE |
+|---|---|---|---|
+| aucun (règles actuelles) | 1/15 | 10/15 | 13/15 |
+| 0,65 à 1,5 | 2/15 | 10/15 | 13/15 |
+| 0,6 à 2 | 1/15 | 10/15 | 13/15 |
+
+Le filtre retire bien des chiffres et des noms isolés. Mais sur XR-QCIZaJtc,
+le texte des documents filmés a la même taille que les sous-titres et reste.
+Un moment de plus sur 15 ne justifie pas une règle de plus, et le filtre
+risquerait d'écarter les mots mis en valeur en plus gros. Pour ce type de
+vidéo, le relevé garde du texte de décor : le recouper avec la transcription
+de l'audio reste le meilleur moyen de le trier.
