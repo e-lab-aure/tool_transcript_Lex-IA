@@ -144,6 +144,14 @@ class LexiaToolTests(unittest.TestCase):
         srt = next(Path(f) for f in result["fichiers"] if f.endswith(".srt")).read_text(encoding="utf-8")
         self.assertIn("Anne : Bonjour à tous", srt)
 
+    def test_a_downloaded_video_is_sent_under_its_title_and_not_as_video(self):
+        folder = self.output / "2026-12-26_1730_Colis_livré_chez_le_voisin_ab12cd34"
+        folder.mkdir(parents=True)
+        (folder / lexia_mcp.TASK_MARK).write_text(str(uuid.uuid4()), encoding="utf-8")
+        (folder / "video.mp4").write_bytes(b"VIDEO")
+        lexia_mcp.transcrire(str(folder / "video.mp4"))
+        self.assertIn('filename="Colis_livré_chez_le_voisin_ab12cd34.mp4"'.encode(), self.fake.uploads["/transcribe-file"])
+
     def test_following_a_finished_task_again_reuses_its_folder(self):
         first = lexia_mcp.lire_sous_titres("https://a.b/v")
         again = lexia_mcp.suivre(first["tache"])
