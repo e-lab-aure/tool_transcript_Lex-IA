@@ -619,17 +619,21 @@ class SubtitleJobTests(unittest.TestCase):
         self.assertEqual(read.call_args.args[1:], ("ecran", 5, 20))
         self.assertEqual(self.client.get(f"/status/{response.json['job_id']}").json["duration_secs"], 15)
 
-    def test_the_zone_hint_of_the_reading_reaches_the_status(self):
+    def test_the_applied_zone_and_the_whole_frame_record_reach_the_status(self):
         video_id, _ = self.video_job()
 
-        def read(*args, hint=None, **kwargs):
-            hint("bas")
+        def read(*args, on_zone=None, **kwargs):
+            on_zone("bas", [subtitles.Cue(1.0, 2.0, "ON Y VA"), subtitles.Cue(3.0, 4.0, "DECOR")])
             return self.CUES
         with patch.object(app.subtitles, "read_subtitles", side_effect=read), \
                 patch.object(app.subtitles, "video_duration", return_value=30.0):
             response = self.client.post("/read-subtitles", json={"video_job_id": video_id})
             app.transcription_queue.join()
-        self.assertEqual(self.client.get(f"/status/{response.json['job_id']}").json["zone_hint"], "bas")
+        status = self.client.get(f"/status/{response.json['job_id']}").json
+        self.assertEqual(status["zone_applied"], "bas")
+        self.assertEqual([cue["text"] for cue in status["full_subtitles"]], ["ON Y VA", "DECOR"])
+        self.assertEqual(status["full_transcript"], "00:01 ON Y VA DECOR")
+        self.assertNotIn("full_subtitles", self.client.get(f"/status/{response.json['job_id']}?summary=1").json)
 
     def test_an_extract_starting_after_the_end_fails_instead_of_an_empty_record(self):
         video_id, _ = self.video_job()

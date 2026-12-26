@@ -626,11 +626,12 @@ texts with letters (the caption bands, at least 20 % of the richest band) are
 kept. When the richest band holds fewer than 8 texts, nothing is dropped.
 Background text crossing a caption band can remain in the record.
 
-On the whole frame (`ecran`), the status may also hold `"zone_hint": "bas"` (or
-`haut`, `milieu`): the zone centred on the richest caption band, given when the
-text kept outside that zone has less than half its texts, which is most often a
-filmed document. Reading again in that zone drops that text, but also any
-caption shown elsewhere: compare both records. The video itself is not kept:
+On the whole frame (`ecran`), when the text kept outside the zone centred on the
+richest caption band has less than half its texts (most often a filmed
+document), the record is limited to that zone, filtered again from the same
+frames without a second reading. The status then holds `"zone_applied": "bas"`
+(or `haut`, `milieu`) and the whole-frame record in `full_subtitles` and
+`full_transcript`, which keep any caption shown elsewhere. The video itself is not kept:
 download it first with `/download-video` to keep it.
 
 ### 18. `GET /subtitles/<job_id>.<srt|txt|json>` - Download the subtitle record

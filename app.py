@@ -1322,12 +1322,15 @@ def run_subtitles(job_id: str, video_path: Path, options: dict) -> None:
                 cues = subtitles.read_subtitles(
                     video_path, options["zone"], options["clip_start"], options["clip_end"],
                     progress=lambda seconds: job.update(processed_secs=seconds),
-                    hint=lambda zone: job.update(zone_hint=zone))
+                    on_zone=lambda zone, full: job.update(zone_applied=zone, full_subtitles=[
+                        {"start": round(cue.start, 2), "end": round(cue.end, 2), "text": cue.text} for cue in full]))
         except subtitles.SubtitleError as exc:
             _fail_job(job_id, str(exc))
             return
         found = [{"start": round(cue.start, 2), "end": round(cue.end, 2), "text": cue.text} for cue in cues]
         log(job_id, f"{len(found)} sous-titres lus." if found else "Aucun sous-titre lu.", "success")
+        if "full_subtitles" in job:
+            job["full_transcript"] = _subtitle_transcript(job["full_subtitles"])
         job.update(status="done", subtitles=found, transcript=_subtitle_transcript(found),
                    model_used=subtitles.OCR_LABEL)
     finally:
@@ -1594,7 +1597,8 @@ def status(job_id):
         snapshot.pop("log_count")
     if summary:
         for key in ("transcript", "segments", "speakers", "diarization_turns", "diarization_raw_turns",
-                    "diarization_overlaps", "voice_review", "subtitles"):
+                    "diarization_overlaps", "voice_review", "subtitles", "full_subtitles",
+                    "full_transcript"):
             snapshot.pop(key, None)
     return jsonify(snapshot)
 

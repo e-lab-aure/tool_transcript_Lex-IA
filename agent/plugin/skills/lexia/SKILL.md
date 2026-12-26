@@ -26,8 +26,9 @@ Quand on demande ce que dit et montre une vidéo, ou un résumé fiable :
 
 1. `telecharger_video` avec le lien : il rend `tache` et le chemin `video`.
 2. `lire_sous_titres` avec cette `tache`. Si le résultat donne
-   `zone_conseillee`, relancez avec cette zone (toujours la même `tache`) et
-   gardez le relevé le plus propre ; comparez-les s'il y a un doute.
+   `zone_appliquee`, le relevé est déjà limité à la zone des sous-titres ; celui
+   de l'image entière est dans `releve-image-entiere.txt`, à lire si un
+   sous-titre semble manquer.
 3. `transcrire` avec le chemin `video` rendu à l'étape 1 (la vidéo n'est pas
    retéléchargée), `langue` si vous la connaissez.
 4. `comparer` avec la `tache` des sous-titres retenus et celle de la
@@ -53,11 +54,12 @@ Quand on demande ce que dit et montre une vidéo, ou un résumé fiable :
 2. `lire_sous_titres` lit l'image entière par défaut. Si le relevé contient du
    texte de décor (documents filmés, chiffres, noms, panneaux), relancez avec la
    zone où sont les sous-titres : `bas` (moitié basse, le cas le plus courant),
-   `milieu` ou `haut`. Le résultat de l'image entière donne `zone_conseillee`
-   quand du texte, souvent un document filmé, déborde de la bande principale
-   des sous-titres : relancez avec cette zone. Une zone écarte
-   aussi un sous-titre placé ailleurs : comparez avec le relevé de l'image
-   entière avant d'en garder un seul.
+   `milieu` ou `haut`. Quand du texte, souvent un document filmé, déborde
+   nettement de la bande des sous-titres, la lecture de l'image entière se
+   limite d'elle-même à leur zone (`zone_appliquee`) et garde le relevé complet
+   dans `releve-image-entiere.txt`. Une zone écarte aussi un sous-titre placé
+   ailleurs : comparez avec le relevé de l'image entière avant d'en garder un
+   seul.
    Si le relevé est vide ou paraît incomplet alors que la vidéo a des
    sous-titres, relancez de même avec la zone des sous-titres, puis recoupez
    avec `transcrire`.
