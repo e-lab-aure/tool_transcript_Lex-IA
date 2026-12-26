@@ -604,8 +604,9 @@ Returns `{"job_id"}`. Errors: `400` invalid body, `404` video job unknown or
 expired, `409` video job of another kind or not finished, `429` queue full.
 
 The status has `"kind": "subtitles"`, goes through `queued`, `downloading` (link
-only), `reading`, then `done` or `error`. `processed_secs` follows the reading.
-When done:
+only), `reading`, then `done` or `error`. `processed_secs` and `duration_secs`
+cover the excerpt only. An excerpt starting after the end of the video fails
+with an error, not an empty record. When done:
 
 ```json
 {
@@ -615,9 +616,10 @@ When done:
 }
 ```
 
-`subtitles` keeps each caption chunk with its own timing, relative to the video
-(or to the excerpt). `transcript` joins chunks less than 1.5 s apart into one
-line, prefixed by its time. A video without captions finishes `done` with an
+`subtitles` keeps each caption chunk with its own timing, counted from the start
+of the video even for an excerpt. `transcript` joins chunks less than 1.5 s
+apart into one line, prefixed by its time; a line also ends at a sentence end
+and after 10 s. A video without captions finishes `done` with an
 empty list. Text that stays at the same place for most of the video (a T-shirt,
 a logo) is dropped; other background text inside the zone can remain in the
 record. The video itself is not kept: download it first with

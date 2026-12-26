@@ -1,7 +1,9 @@
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -83,8 +85,24 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual([i for i, flag in enumerate(flags) if flag], [0, 10, 20])
 
     def test_audio_only_file_is_rejected_with_a_clear_message(self):
-        with self.assertRaisesRegex(ValueError, "Aucune image vidéo"):
+        with self.assertRaisesRegex(subtitles.SubtitleError, "Aucune image vidéo"):
             subtitles.video_duration(self.wav)
+
+    def test_a_reading_cut_short_is_an_error_and_not_a_partial_record(self):
+        real_popen = subprocess.Popen
+        frame = 360 * 320
+        script = f"import sys; sys.stdout.buffer.write(bytes({frame})); sys.stderr.write('boom'); sys.exit(1)"
+
+        def dying_ffmpeg(cmd, **kwargs):
+            if cmd[0] == subtitles.FFMPEG_BIN:
+                cmd = [sys.executable, "-c", script]
+            return real_popen(cmd, **kwargs)
+
+        with patch.object(subtitles.subprocess, "Popen", dying_ffmpeg), \
+                self.assertLogs("subtitles", "WARNING") as logs, \
+                self.assertRaisesRegex(subtitles.SubtitleError, "interrompue"):
+            list(subtitles.sample_frames(self.video, "bas"))
+        self.assertIn("boom", logs.output[0])
 
 
 def merge(runs):

@@ -8,8 +8,10 @@ en sous-titres horodates.
 import difflib
 import functools
 import json
+import logging
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from collections import Counter, defaultdict, namedtuple
@@ -47,8 +49,14 @@ VARIANT_SIMILARITY = 0.6  # lectures voisines d'un meme decor ("RIS", "AIS", "CA
 
 OCR_LABEL = "PaddleOCR PP-OCRv5 latin (RapidOCR 3.10.1)"
 
+logger = logging.getLogger(__name__)
+
 Reading = namedtuple("Reading", "time text confidence")
 Cue = namedtuple("Cue", "start end text")
+
+
+class SubtitleError(Exception):
+    """Echec prevu de la lecture, dont le message peut etre montre tel quel."""
 
 
 def _probe(path: Path) -> tuple[int, int, float]:
@@ -57,17 +65,17 @@ def _probe(path: Path) -> tuple[int, int, float]:
          "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path)],
         capture_output=True, text=True, timeout=MEDIA_TIMEOUT)
     if result.returncode != 0:
-        raise ValueError("Fichier vidéo illisible.")
+        raise SubtitleError("Fichier vidéo illisible.")
     info = json.loads(result.stdout or "{}")
     streams = info.get("streams") or []
     if not streams or not streams[0].get("width"):
-        raise ValueError("Aucune image vidéo dans ce fichier.")
+        raise SubtitleError("Aucune image vidéo dans ce fichier.")
     duration = float(info.get("format", {}).get("duration") or 0)
     return int(streams[0]["width"]), int(streams[0]["height"]), duration
 
 
 def video_duration(path: Path) -> float:
-    """Duree de la video en secondes ; ValueError si le fichier n'a pas d'image."""
+    """Duree de la video en secondes ; SubtitleError si le fichier n'a pas d'image."""
     return _probe(path)[2]
 
 
@@ -100,7 +108,8 @@ def sample_frames(path: Path, zone: str, start: float = 0, end: float | None = N
             f"fps={SAMPLE_FPS},crop=iw:{crop_height}:0:{y},scale={out_width}:{out_height},format=gray",
             "-f", "rawvideo", "pipe:1"]
     frame_size = out_width * out_height
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+    with tempfile.TemporaryFile() as errors, \
+            subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors) as proc:
         last_data = [time.monotonic()]
         done = threading.Event()
 
@@ -124,8 +133,14 @@ def sample_frames(path: Path, zone: str, start: float = 0, end: float | None = N
             done.set()
             if proc.poll() is None:
                 proc.kill()
-    if proc.returncode not in (0, None) and index == 0:
-        raise ValueError("Lecture de la vidéo impossible.")
+        proc.wait()
+        if proc.returncode != 0:
+            # Un releve tronque passerait pour complet : la lecture echoue, la cause reste au journal.
+            errors.seek(0)
+            logger.warning("FFmpeg s'est arrete (code %s) apres %d images : %s", proc.returncode, index,
+                           errors.read()[-2000:].decode("utf-8", "replace").strip())
+            raise SubtitleError("Lecture de la vidéo impossible." if index == 0
+                                else "Lecture de la vidéo interrompue avant la fin.")
 
 
 def _fingerprint(frame: np.ndarray) -> np.ndarray:

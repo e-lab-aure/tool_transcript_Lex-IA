@@ -1201,7 +1201,8 @@ def _stop_download(proc) -> None:
             app.logger.warning("Impossible d'arrêter un processus du téléchargement")
 
 
-def _fetch_video(job_id: str, url: str, format_args: list[str]) -> Path | None:
+def _fetch_video(job_id: str, url: str, format_args: list[str],
+                 failure: str = "Téléchargement vidéo impossible. Vérifiez l'URL, la qualité ou la taille.") -> Path | None:
     """Telecharge la video dans le dossier de la tache ; en cas d'echec, la tache est en erreur et rien n'est rendu."""
     job = jobs[job_id]
     out_dir = _job_directory(job_id)
@@ -1245,7 +1246,7 @@ def _fetch_video(job_id: str, url: str, format_args: list[str]) -> Path | None:
 
     if (proc.returncode != 0 or video_path is None
             or video_path.parent != out_dir.resolve() or not video_path.is_file()):
-        _fail_job(job_id, "Téléchargement vidéo impossible. Vérifiez l'URL, la qualité ou la taille.")
+        _fail_job(job_id, failure)
         return None
     if video_path.stat().st_size > 2 * 1024 ** 3:
         _fail_job(job_id, "La vidéo dépasse la taille maximale de 2 Gio.")
@@ -1310,12 +1311,18 @@ def run_subtitles(job_id: str, video_path: Path, options: dict) -> None:
         job["status"] = "reading"
         log(job_id, "Lecture des sous-titres incrustés.", "step")
         try:
-            job["duration_secs"] = subtitles.video_duration(video_path)
+            duration = subtitles.video_duration(video_path)
+            start, end = options["clip_start"], options["clip_end"]
+            if start and start >= duration:
+                _fail_job(job_id, "Aucune image dans cet extrait. Vérifiez ses repères de temps.")
+                return
+            # La progression compte depuis le debut de l'extrait.
+            job["duration_secs"] = min(duration, end if end is not None else duration) - start
             with gpu_lock:
                 cues = subtitles.read_subtitles(
                     video_path, options["zone"], options["clip_start"], options["clip_end"],
                     progress=lambda seconds: job.update(processed_secs=seconds))
-        except ValueError as exc:
+        except subtitles.SubtitleError as exc:
             _fail_job(job_id, str(exc))
             return
         found = [{"start": round(cue.start, 2), "end": round(cue.end, 2), "text": cue.text} for cue in cues]
@@ -1333,7 +1340,8 @@ def run_subtitles(job_id: str, video_path: Path, options: dict) -> None:
 def run_subtitles_from_url(job_id: str, url: str, options: dict) -> None:
     jobs[job_id]["status"] = "downloading"
     log(job_id, "Téléchargement de la vidéo, image seule.", "step")
-    video_path = _fetch_video(job_id, url, SUBTITLE_VIDEO_FORMAT)
+    video_path = _fetch_video(job_id, url, SUBTITLE_VIDEO_FORMAT,
+                              "Aucune vidéo lisible à ce lien : audio seul, image ou lien non pris en charge.")
     if video_path is not None:
         run_subtitles(job_id, video_path, options)
 

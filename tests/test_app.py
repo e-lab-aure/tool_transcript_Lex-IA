@@ -2,6 +2,7 @@ import io
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -566,9 +567,9 @@ class SubtitleJobTests(unittest.TestCase):
             app._video_files[job_id] = video
         return job_id, video
 
-    def read(self, body, cues=CUES, error=None):
+    def read(self, body, cues=CUES, error=None, duration=30.0):
         with patch.object(app.subtitles, "read_subtitles", return_value=cues, side_effect=error) as read, \
-                patch.object(app.subtitles, "video_duration", return_value=3.0):
+                patch.object(app.subtitles, "video_duration", return_value=duration):
             response = self.client.post("/read-subtitles", json=body)
             app.transcription_queue.join()
         return response, read
@@ -614,8 +615,33 @@ class SubtitleJobTests(unittest.TestCase):
 
     def test_extract_bounds_reach_the_reading(self):
         video_id, _ = self.video_job()
-        _, read = self.read({"video_job_id": video_id, "clip_start": 5, "clip_end": 20})
+        response, read = self.read({"video_job_id": video_id, "clip_start": 5, "clip_end": 20})
         self.assertEqual(read.call_args.args[1:], ("ecran", 5, 20))
+        self.assertEqual(self.client.get(f"/status/{response.json['job_id']}").json["duration_secs"], 15)
+
+    def test_an_extract_starting_after_the_end_fails_instead_of_an_empty_record(self):
+        video_id, _ = self.video_job()
+        response, read = self.read({"video_job_id": video_id, "clip_start": 40})
+        status = self.client.get(f"/status/{response.json['job_id']}").json
+        self.assertEqual((status["status"], status["error"]),
+                         ("error", "Aucune image dans cet extrait. Vérifiez ses repères de temps."))
+        read.assert_not_called()
+
+    def test_an_internal_value_error_is_not_shown_to_the_user(self):
+        video_id, _ = self.video_job()
+        with self.assertLogs(app.app.logger, "ERROR"):
+            response, _ = self.read({"video_job_id": video_id}, error=ValueError("could not convert 'N/A'"))
+        status = self.client.get(f"/status/{response.json['job_id']}").json
+        self.assertEqual(status["error"], "Le traitement a échoué. Consultez le journal du serveur.")
+
+    def test_a_link_without_video_says_so(self):
+        job_id = str(uuid.uuid4())
+        with app.jobs_lock:
+            app.jobs[job_id] = app._new_job(kind="subtitles")
+        with patch.object(app, "YTDLP_BIN", [sys.executable, "-c", "raise SystemExit(1)"]):
+            app.run_subtitles_from_url(job_id, "https://a.b/audio", {"zone": "ecran", "clip_start": 0, "clip_end": None})
+        self.assertEqual(app.jobs[job_id]["error"],
+                         "Aucune vidéo lisible à ce lien : audio seul, image ou lien non pris en charge.")
 
     def test_video_without_text_finishes_with_an_empty_record(self):
         video_id, _ = self.video_job()
@@ -626,7 +652,7 @@ class SubtitleJobTests(unittest.TestCase):
 
     def test_file_without_video_fails_with_a_clear_message(self):
         video_id, _ = self.video_job()
-        response, _ = self.read({"video_job_id": video_id}, error=ValueError("Aucune image vidéo dans ce fichier."))
+        response, _ = self.read({"video_job_id": video_id}, error=subtitles.SubtitleError("Aucune image vidéo dans ce fichier."))
         status = self.client.get(f"/status/{response.json['job_id']}").json
         self.assertEqual((status["status"], status["error"]), ("error", "Aucune image vidéo dans ce fichier."))
 
