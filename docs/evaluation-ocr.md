@@ -211,3 +211,23 @@ relevé de l'image entière ne donnait que 2/15.
 | XR-QCIZaJtc | bas | 8/15, 9/15 (image entière : 0/15, 8/15 ; lecture de la zone seule : 9/15) |
 | pBJS4PscRLA | aucune | 10/15 |
 | zJzr3WJrtkE | aucune | 13/15 |
+
+## Détection des images qui changent (essayée, écartée)
+
+Sur les moments que XR-QCIZaJtc lit encore de travers sur l'image entière, le
+moteur n'est parfois pas appelé : le sous-titre change, mais l'écart moyen entre
+les empreintes des deux images reste sous 4, car quelques mots pèsent peu sur
+toute l'image. À 93,7 s, l'image est même identique depuis 93,1 s : c'est la
+référence qui est décalée, pas la lecture.
+
+Essai : déclarer aussi un changement quand le 99e centile des écarts par bloc
+dépasse un seuil. Lecture réelle sur l'image entière (exact / contenu) :
+
+| Critère | XR-QCIZaJtc | pBJS4PscRLA | zJzr3WJrtkE | Appels au moteur (XR) |
+|---|---|---|---|---|
+| écart moyen > 4 (retenu) | 8/9 | 10/11 | 13/13 | 399 |
+| ou 99e centile > 60 | 9/10 | 10/11 | 13/13 | 476 |
+| ou 99e centile > 40 | 6/9 | 10/10 | 13/13 | 604 |
+
+Le seuil à 60 gagne un moment, celui à 40 en perd deux : pas de tendance, et un
+coût de 20 à 50 % d'appels en plus. La détection reste telle quelle.
