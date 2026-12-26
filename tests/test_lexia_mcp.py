@@ -1,0 +1,192 @@
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent" / "plugin"))
+import lexia_mcp  # noqa: E402
+
+
+class FakeLexia:
+    """Faux LEX-IA : chaque tache se termine apres `finish_after_polls` interrogations."""
+
+    def __init__(self):
+        self.jobs, self.bodies, self.uploads = {}, {}, {}
+        self.finish_after_polls = 0
+        self.status_calls = 0
+        self.error = None
+        self.empty = False
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, code, payload=None, raw=None):
+                body = raw if raw is not None else json.dumps(payload).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                if fake.error:
+                    return self.reply(400, {"error": fake.error})
+                if self.path == "/transcribe-file":
+                    fake.uploads[self.path] = data
+                else:
+                    fake.bodies[self.path] = json.loads(data)
+                kind = {"/download-video": "video", "/read-subtitles": "subtitles"}.get(self.path, "transcription")
+                job_id = str(uuid.uuid4())
+                fake.jobs[job_id] = {"kind": kind, "polls": 0}
+                self.reply(200, {"job_id": job_id})
+
+            def do_GET(self):
+                path, _, query = self.path.partition("?")
+                job_id = path.rsplit("/", 1)[-1]
+                job = fake.jobs.get(job_id)
+                if path.startswith("/download-video-file/") and job:
+                    return self.reply(200, raw=b"VIDEO")
+                if not path.startswith("/status/"):
+                    return self.reply(404, {"error": "?"})
+                fake.status_calls += 1
+                if job is None:
+                    return self.reply(404, {"error": "Job introuvable ou expiré"})
+                job["polls"] += 1
+                done = job["polls"] > fake.finish_after_polls
+                status = {"kind": job["kind"], "status": "done" if done else "reading", "title": "Mon titre"}
+                if done and query != "summary=1":
+                    status.update(transcript="00:00 Bonjour à tous", video_ext="mp4",
+                                  subtitles=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous"}],
+                                  segments=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous", "speaker": "Anne"}])
+                if done and fake.empty:
+                    status.update(transcript="", subtitles=[])
+                self.reply(200, status)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class LexiaToolTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeLexia()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.output = Path(self.tmp.name) / "sorties"
+        self.patches = [patch.dict(os.environ, {"LEXIA_URL": self.fake.url, "LEXIA_OUTPUT_DIR": str(self.output)}),
+                        patch.object(lexia_mcp, "POLL_SECS", 0.01), patch.object(lexia_mcp, "WAIT_SECS", 5)]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in self.patches:
+            item.stop()
+        self.fake.stop()
+        self.tmp.cleanup()
+
+    def test_reading_subtitles_waits_and_writes_the_three_files(self):
+        result = lexia_mcp.lire_sous_titres("https://www.youtube.com/shorts/x")
+        self.assertEqual(result["etat"], "done")
+        self.assertEqual(sorted(Path(f).suffix for f in result["fichiers"]), [".json", ".srt", ".txt"])
+        self.assertEqual(result["texte"], "00:00 Bonjour à tous")
+        self.assertTrue(Path(result["dossier"]).name.endswith("_Mon_titre"))
+        self.assertEqual(Path(result["dossier"]).parent, self.output)
+        srt = next(Path(f) for f in result["fichiers"] if f.endswith(".srt")).read_text(encoding="utf-8")
+        self.assertTrue(srt.startswith("1\n00:00:00,000 --> 00:00:01,000\nBonjour à tous\n"))
+
+    def test_a_video_without_captions_is_said_plainly(self):
+        self.fake.empty = True
+        self.assertEqual(lexia_mcp.lire_sous_titres("https://a.b/v")["texte"], "Aucun sous-titre lu dans cette vidéo.")
+
+    def test_a_video_task_id_is_sent_as_video_job_id(self):
+        video_id = str(uuid.uuid4())
+        lexia_mcp.lire_sous_titres(video_id, zone="bas", debut=2, fin=8)
+        self.assertEqual(self.fake.bodies["/read-subtitles"],
+                         {"video_job_id": video_id, "zone": "bas", "clip_start": 2, "clip_end": 8})
+
+    def test_a_long_task_returns_its_id_then_suivre_finishes_it(self):
+        self.fake.finish_after_polls = 10_000
+        with patch.object(lexia_mcp, "WAIT_SECS", 0.05):
+            first = lexia_mcp.transcrire("https://a.b/v")
+        self.assertEqual(first["etat"], "reading")
+        self.assertIn("suivre", first["message"])
+        self.fake.finish_after_polls = 0
+        self.fake.jobs[first["tache"]]["polls"] = 0
+        result = lexia_mcp.suivre(first["tache"])
+        self.assertEqual(result["etat"], "done")
+        srt = next(Path(f) for f in result["fichiers"] if f.endswith(".srt")).read_text(encoding="utf-8")
+        self.assertIn("Anne : Bonjour à tous", srt)
+
+    def test_a_local_file_is_uploaded_and_a_missing_one_refused(self):
+        local = Path(self.tmp.name) / "réunion.wav"
+        local.write_bytes(b"RIFF")
+        lexia_mcp.transcrire(str(local), langue="fr", voix=True)
+        upload = self.fake.uploads["/transcribe-file"]
+        self.assertIn('filename="réunion.wav"'.encode(), upload)
+        self.assertIn(b'name="diarize"\r\n\r\ntrue', upload)
+        with self.assertRaisesRegex(lexia_mcp.LexiaError, "introuvable"):
+            lexia_mcp.transcrire(str(local) + ".absent")
+
+    def test_downloading_a_video_saves_it_in_the_output_folder(self):
+        result = lexia_mcp.telecharger_video("https://a.b/v")
+        self.assertEqual(self.fake.bodies["/download-video"], {"url": "https://a.b/v", "quality": "720"})
+        self.assertEqual(Path(result["video"]).read_bytes(), b"VIDEO")
+        self.assertEqual(Path(result["video"]).name, "video.mp4")
+
+    def test_unreachable_lexia_gives_one_clear_error(self):
+        with patch.dict(os.environ, {"LEXIA_URL": "http://127.0.0.1:9"}):
+            with self.assertRaisesRegex(lexia_mcp.LexiaError,
+                                        "LEX-IA ne répond pas sur http://127.0.0.1:9 : lancez tray.bat"):
+                lexia_mcp.suivre(str(uuid.uuid4()))
+
+    def test_expired_task_is_reported_without_retrying(self):
+        with self.assertRaisesRegex(lexia_mcp.LexiaError, "Tâche introuvable ou expirée sur LEX-IA."):
+            lexia_mcp.suivre(str(uuid.uuid4()))
+        self.assertEqual(self.fake.status_calls, 1)
+
+    def test_server_errors_are_returned_as_sent(self):
+        self.fake.error = "Zone non supportée : ecran, haut, milieu ou bas."
+        with self.assertRaisesRegex(lexia_mcp.LexiaError, "^Zone non supportée : ecran, haut, milieu ou bas.$"):
+            lexia_mcp.lire_sous_titres("https://a.b/v")
+
+    def test_a_source_that_is_neither_a_link_nor_a_task_is_refused(self):
+        with self.assertRaisesRegex(lexia_mcp.LexiaError, "lien ou l'identifiant"):
+            lexia_mcp.lire_sous_titres("C:/videos/film.mp4")
+
+    def test_titles_are_cleaned_into_one_folder_inside_the_output_dir(self):
+        folder = lexia_mcp._output_folder("../..\\Réunion: 🎉 *test*", "subtitles", str(uuid.uuid4()))
+        self.assertEqual(folder.parent, self.output)
+        self.assertNotRegex(folder.name, r"[\\/:*🎉]")
+        self.assertIn("Réunion", folder.name)
+        again = lexia_mcp._output_folder("../..\\Réunion: 🎉 *test*", "subtitles", "abcdef12-0000")
+        self.assertNotEqual(again, folder)
+
+
+class ToolWrapperTests(unittest.TestCase):
+    def test_a_lexia_error_reaches_the_agent_with_its_message(self):
+        class ToolError(Exception):
+            pass
+
+        def outil(tache: str) -> dict:
+            """Documentation de l'outil."""
+            raise lexia_mcp.LexiaError("Tâche introuvable ou expirée sur LEX-IA.")
+
+        wrapped = lexia_mcp._as_tool(outil, ToolError)
+        self.assertEqual((wrapped.__name__, wrapped.__doc__), ("outil", "Documentation de l'outil."))
+        with self.assertRaisesRegex(ToolError, "^Tâche introuvable ou expirée sur LEX-IA.$"):
+            wrapped("x")
+
+
+if __name__ == "__main__":
+    unittest.main()
