@@ -2,7 +2,8 @@
 # requires-python = ">=3.10"
 # dependencies = ["mcp==2.4.1"]
 # ///
-"""Outils LEX-IA pour les agents : transcrire, telecharger une video, lire ses sous-titres incrustes.
+"""Outils LEX-IA pour les agents : transcrire, telecharger une video, lire ses sous-titres incrustes,
+comparer ce qui s'affiche et ce qui se dit.
 
 Le serveur d'outils parle a LEX-IA en HTTP sur ce PC et ecrit chaque resultat dans un
 dossier de sortie durable ; LEX-IA, lui, ne garde ses resultats que 24 h.
@@ -29,6 +30,7 @@ CHUNK = 1024 * 1024
 TASK_MARK = ".tache"  # identifiant de la tache, pour retrouver son dossier a un nouveau suivre
 LONG_TASK = "Toujours en cours : appelez suivre avec cette tache."
 NO_SUBTITLES = "Aucun sous-titre lu dans cette vidéo."
+OVERLAP_SECS = 0.3  # un sous-titre peut s'afficher un peu avant ou apres la parole
 
 
 class LexiaError(Exception):
@@ -158,6 +160,10 @@ def _finish(job_id: str, job: dict) -> dict:
                               _write(folder, "sous-titres.srt", _srt(rows)),
                               _write(folder, "sous-titres.json", json.dumps(rows, ensure_ascii=False, indent=1))]
         result["texte"] = job.get("transcript") or NO_SUBTITLES
+        if job.get("zone_hint"):
+            result["zone_conseillee"] = job["zone_hint"]
+            result["conseil"] = (f"Du texte de décor reste sans doute hors de la zone « {job['zone_hint']} » : "
+                                 f"relancez avec zone=\"{job['zone_hint']}\" et comparez les deux relevés.")
         return result
     segments = job.get("segments") or []
     named = [{**row, "text": f"{row['speaker']} : {row['text']}" if row.get("speaker") else row["text"]}
@@ -221,7 +227,9 @@ def lire_sous_titres(source: str, zone: str = "ecran", debut: int | None = None,
     du decor hors de cette partie de l'image, mais aussi un sous-titre place ailleurs.
     debut / fin : extrait en secondes. Rend le releve horodate (un sous-titre affiche sur
     plusieurs images n'y figure qu'une fois) et ecrit releve.txt, sous-titres.srt et
-    sous-titres.json. Si l'etat n'est pas "done", appelez suivre.
+    sous-titres.json. Sur l'image entiere, zone_conseillee, si present, est la zone ou
+    relire pour ecarter le decor : comparez les deux releves. Si l'etat n'est pas "done",
+    appelez suivre.
     """
     options = {"zone": zone, **_clip(debut, fin)}
     task = _task_id(source)
@@ -238,6 +246,60 @@ def suivre(tache: str) -> dict:
     if task is None:
         raise LexiaError("Identifiant de tâche invalide.")
     return _wait(task)
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds) // 60:02d}:{int(seconds) % 60:02d}"
+
+
+def _compare(cues: list[dict], segments: list[dict]) -> str:
+    """Chaque phrase dite, avec les sous-titres affiches pendant qu'elle est dite, puis le texte sans parole.
+
+    Un sous-titre va a la phrase qu'il recouvre le plus, a OVERLAP_SECS pres ; sans phrase, il
+    reste seul sur sa ligne.
+    """
+    shown = [[] for _ in segments]
+    alone = []
+    for cue in cues:
+        overlaps = [min(cue["end"], segment["end"]) - max(cue["start"], segment["start"]) for segment in segments]
+        best = max(range(len(segments)), key=overlaps.__getitem__, default=None)
+        if best is None or overlaps[best] <= -OVERLAP_SECS:
+            alone.append((cue["start"], f"{_clock(cue['start'])} écran seul : {cue['text']}"))
+        elif not shown[best] or shown[best][-1] != cue["text"]:
+            shown[best].append(cue["text"])
+    lines = [(segment["start"], f"{_clock(segment['start'])} voix"
+                                f"{' (' + segment['speaker'] + ')' if segment.get('speaker') else ''} : {segment['text']}\n"
+                                f"      écran : {' '.join(texts) or '-'}")
+             for segment, texts in zip(segments, shown)]
+    return "\n".join(line for _, line in sorted(lines + alone, key=lambda item: item[0]))
+
+
+def _done(task: str, kind: str, label: str) -> tuple[str, dict]:
+    job_id = _task_id(task)
+    if job_id is None:
+        raise LexiaError(f"Identifiant de tâche invalide : {task}")
+    job = _get_json(f"/status/{job_id}")
+    if (job.get("kind") or "transcription") != kind:
+        raise LexiaError(f"La tâche {job_id} n'est pas une {label}.")
+    if job["status"] != "done":
+        raise LexiaError(f"La tâche {job_id} n'est pas terminée : appelez suivre d'abord.")
+    return job_id, job
+
+
+def comparer(sous_titres: str, transcription: str) -> dict:
+    """Aligne dans le temps les sous-titres lus a l'ecran et la transcription de la voix d'une meme video.
+
+    sous_titres : la tache rendue par lire_sous_titres ; transcription : celle rendue par
+    transcrire. Rend, pour chaque phrase dite, les sous-titres affiches au meme moment, puis
+    le texte affiche sans parole, et l'ecrit dans comparaison.txt, a cote du releve. Servez-
+    vous-en pour la synthese : chaque source corrige les erreurs de l'autre.
+    """
+    screen_id, screen = _done(sous_titres, "subtitles", "lecture de sous-titres")
+    _, voice = _done(transcription, "transcription", "transcription")
+    text = _compare(screen.get("subtitles") or [], voice.get("segments") or [])
+    folder = _output_folder(screen.get("title"), "subtitles", screen_id)
+    return {"dossier": str(folder), "fichiers": [_write(folder, "comparaison.txt", text)],
+            "texte": text or "Ni parole ni sous-titre dans ces deux tâches."}
 
 
 def _as_tool(fn, tool_error):
@@ -257,8 +319,8 @@ def main() -> None:
 
     server = MCPServer("lexia", instructions=(
         "Outils LEX-IA sur ce PC : transcrire un audio ou une video, telecharger une video, "
-        "lire ses sous-titres incrustes. LEX-IA doit tourner (tray.bat)."))
-    for tool in (transcrire, telecharger_video, lire_sous_titres, suivre):
+        "lire ses sous-titres incrustes, comparer l'ecran et la voix. LEX-IA doit tourner (tray.bat)."))
+    for tool in (transcrire, telecharger_video, lire_sous_titres, comparer, suivre):
         server.add_tool(_as_tool(tool, ToolError))
     server.run("stdio")
 

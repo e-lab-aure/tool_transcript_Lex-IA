@@ -206,16 +206,18 @@ suivent sont recollés en phrases. Il se télécharge en SRT, TXT ou JSON (voir
   écarté. Seules les bandes horizontales riches en textes différents, celles des
   sous-titres, sont gardées : un document filmé, dont les lignes ne changent pas,
   en est en bonne partie écarté. Celui qui croise la bande des sous-titres reste :
-  sur ces vidéos, la zone `bas` donne le relevé le plus propre. Un extrait trop
-  court pour trancher n'est pas filtré.
+  sur ces vidéos, la zone `bas` donne le relevé le plus propre, et la lecture de
+  l'image entière la conseille (`zone_hint`). Un extrait trop court pour trancher
+  n'est pas filtré.
 - La mesure qui a fixé le moteur et ces règles est dans
   [docs/evaluation-ocr.md](docs/evaluation-ocr.md).
 
 ## Utiliser LEX-IA depuis un agent
 
 Le serveur d'outils [agent/plugin/lexia_mcp.py](agent/plugin/lexia_mcp.py) donne
-aux agents quatre outils : `transcrire`, `telecharger_video`, `lire_sous_titres`
-et `suivre`. Il parle à LEX-IA sur ce PC seulement : LEX-IA doit tourner.
+aux agents cinq outils : `transcrire`, `telecharger_video`, `lire_sous_titres`,
+`comparer` (aligne dans le temps l'écran et la voix d'une même vidéo, pour en
+faire la synthèse) et `suivre`. Il parle à LEX-IA sur ce PC seulement : LEX-IA doit tourner.
 
 Prérequis : [uv](https://docs.astral.sh/uv/), qui installe le SDK MCP au premier
 lancement, à part de `.venv`.

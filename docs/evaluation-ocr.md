@@ -186,3 +186,24 @@ pour ce type de vidéo, et la compétence `lexia` le dit aux agents. Le texte qu
 défile (générique, conversation filmée) traverse toutes les bandes : rien n'est
 écarté, sans perte ni gain. La couleur n'est pas utilisée : les images sont lues
 en niveaux de gris.
+
+## Zone conseillée sur l'image entière
+
+Sur l'image entière, les documents filmés de XR-QCIZaJtc gardent 15 à 24 % des
+textes de la bande des sous-titres. Un second locuteur légitime en a 25 %, et
+des sous-titres placés à des hauteurs rares 20 % : aucun seuil ne sépare ces cas
+sans perdre de sous-titres. D'autres essais ne séparent pas mieux : regrouper les
+lectures voisines (les sous-titres mot à mot se regroupent aussi), ou ne compter
+que les textes lus pareils sur 2, 3, 5 ou 8 images de suite (0 à 5/15 selon la
+longueur, sans tendance).
+
+La lecture de l'image entière conseille donc une zone au lieu de couper. La zone
+est centrée sur la bande la plus riche. Elle n'est conseillée que si le texte
+gardé hors d'elle a moins de la moitié des textes de cette bande : « Finances » a
+deux bandes de sous-titres aussi riches, et une zone couperait la seconde.
+
+| Vidéo | Zone conseillée | Relevé dans cette zone |
+|---|---|---|
+| XR-QCIZaJtc | bas | 9/15 (0/15 sur l'image entière) |
+| pBJS4PscRLA | aucune | 10/15 sur l'image entière |
+| zJzr3WJrtkE | aucune | 13/15 sur l'image entière |
