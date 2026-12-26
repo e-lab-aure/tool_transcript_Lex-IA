@@ -160,10 +160,15 @@ def _finish(job_id: str, job: dict) -> dict:
                               _write(folder, "sous-titres.srt", _srt(rows)),
                               _write(folder, "sous-titres.json", json.dumps(rows, ensure_ascii=False, indent=1))]
         result["texte"] = job.get("transcript") or NO_SUBTITLES
-        if job.get("zone_hint"):
-            result["zone_conseillee"] = job["zone_hint"]
-            result["conseil"] = (f"Du texte de décor reste sans doute hors de la zone « {job['zone_hint']} » : "
-                                 f"relancez avec zone=\"{job['zone_hint']}\" et comparez les deux relevés.")
+        if job.get("zone_applied"):
+            whole = [_write(folder, "releve-image-entiere.txt", job.get("full_transcript") or ""),
+                     _write(folder, "sous-titres-image-entiere.json",
+                            json.dumps(job.get("full_subtitles") or [], ensure_ascii=False, indent=1))]
+            result["fichiers"] += whole
+            result["zone_appliquee"] = job["zone_applied"]
+            result["note"] = (f"Relevé limité à la zone « {job['zone_applied']} », où sont les sous-titres : le texte "
+                              f"de décor hors de cette zone est écarté. Celui de l'image entière est dans "
+                              f"{Path(whole[0]).name} : lisez-le si un sous-titre semble manquer.")
         return result
     segments = job.get("segments") or []
     named = [{**row, "text": f"{row['speaker']} : {row['text']}" if row.get("speaker") else row["text"]}
@@ -227,9 +232,9 @@ def lire_sous_titres(source: str, zone: str = "ecran", debut: int | None = None,
     du decor hors de cette partie de l'image, mais aussi un sous-titre place ailleurs.
     debut / fin : extrait en secondes. Rend le releve horodate (un sous-titre affiche sur
     plusieurs images n'y figure qu'une fois) et ecrit releve.txt, sous-titres.srt et
-    sous-titres.json. Sur l'image entiere, zone_conseillee, si present, est la zone ou
-    relire pour ecarter le decor : comparez les deux releves. Si l'etat n'est pas "done",
-    appelez suivre.
+    sous-titres.json. Sur l'image entiere, quand du decor deborde de la bande des
+    sous-titres, le releve est limite a leur zone (zone_appliquee) et celui de l'image
+    entiere est garde dans releve-image-entiere.txt. Si l'etat n'est pas "done", appelez suivre.
     """
     options = {"zone": zone, **_clip(debut, fin)}
     task = _task_id(source)

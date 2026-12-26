@@ -42,6 +42,11 @@ def make_video(path: Path, size: str = "360x640", seconds: int = 3) -> Path:
     return path
 
 
+# Vingt sous-titres assez differents pour ne pas passer pour des lectures voisines.
+WORDS = ["bonjour", "maison", "voiture", "jardin", "fenetre", "soleil", "riviere", "montagne", "chapeau", "bateau",
+         "orange", "tableau", "crayon", "ordinateur", "musique", "lumiere", "cuisine", "plage", "foret", "village"]
+
+
 class SamplingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -278,6 +283,21 @@ class ReadSubtitlesTests(unittest.TestCase):
         self.assertEqual(seen[-1], 3.0)
 
     @unittest.skipUnless(cuda_available() and Path(BOLD_FONT).is_file(), "carte graphique ou police absente")
+    def test_the_whole_frame_record_is_limited_to_the_caption_zone_when_decor_spills_over(self):
+        noise = [np.random.default_rng(i).integers(0, 256, (200, 100), dtype=np.uint8) for i in range(100)]
+        calls = iter(range(100))
+
+        def engine(frame):
+            i = next(calls)
+            return [piece(50, 160, WORDS[i // 5]), piece(50, 40, f"doc{i // 25}")]
+        applied = []
+        with patch.object(subtitles, "sample_frames", return_value=zip([i / 10 for i in range(100)], noise)):
+            cues = subtitles.read_subtitles(self.video, "ecran", engine=engine,
+                                            on_zone=lambda zone, full: applied.append((zone, full)))
+        self.assertEqual({cue.text for cue in cues}, set(WORDS))
+        self.assertEqual(applied[0][0], "bas")
+        self.assertTrue(any("doc" in cue.text for cue in applied[0][1]))
+
     def test_real_engine_reads_a_rendered_caption(self):
         image = Image.new("L", (720, 240), 0)
         ImageDraw.Draw(image).text((40, 80), "Bonjour à tous", fill=255, font=ImageFont.truetype(BOLD_FONT, 64))

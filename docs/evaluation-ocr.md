@@ -197,13 +197,17 @@ lectures voisines (les sous-titres mot à mot se regroupent aussi), ou ne compte
 que les textes lus pareils sur 2, 3, 5 ou 8 images de suite (0 à 5/15 selon la
 longueur, sans tendance).
 
-La lecture de l'image entière conseille donc une zone au lieu de couper. La zone
-est centrée sur la bande la plus riche. Elle n'est conseillée que si le texte
-gardé hors d'elle a moins de la moitié des textes de cette bande : « Finances » a
-deux bandes de sous-titres aussi riches, et une zone couperait la seconde.
+La lecture de l'image entière se limite donc à la zone des sous-titres quand le
+décor en déborde nettement, et garde le relevé complet à côté. La zone est
+centrée sur la bande la plus riche. Elle n'est appliquée que si le texte gardé
+hors d'elle a moins de la moitié des textes de cette bande : « Finances » a deux
+bandes de sous-titres aussi riches, et une zone couperait la seconde. Le relevé
+de la zone est refiltré à partir des images déjà lues : ses bandes sont
+recalculées à l'échelle de la zone, sans seconde lecture. Couper simplement le
+relevé de l'image entière ne donnait que 2/15.
 
-| Vidéo | Zone conseillée | Relevé dans cette zone |
+| Vidéo | Zone appliquée | Relevé rendu (exact, contenu) |
 |---|---|---|
-| XR-QCIZaJtc | bas | 9/15 (0/15 sur l'image entière) |
-| pBJS4PscRLA | aucune | 10/15 sur l'image entière |
-| zJzr3WJrtkE | aucune | 13/15 sur l'image entière |
+| XR-QCIZaJtc | bas | 8/15, 9/15 (image entière : 0/15, 8/15 ; lecture de la zone seule : 9/15) |
+| pBJS4PscRLA | aucune | 10/15 |
+| zJzr3WJrtkE | aucune | 13/15 |

@@ -206,9 +206,9 @@ suivent sont recollés en phrases. Il se télécharge en SRT, TXT ou JSON (voir
   écarté. Seules les bandes horizontales riches en textes différents, celles des
   sous-titres, sont gardées : un document filmé, dont les lignes ne changent pas,
   en est en bonne partie écarté. Celui qui croise la bande des sous-titres reste :
-  sur ces vidéos, la zone `bas` donne le relevé le plus propre, et la lecture de
-  l'image entière la conseille (`zone_hint`). Un extrait trop court pour trancher
-  n'est pas filtré.
+  sur ces vidéos, la lecture de l'image entière se limite d'elle-même à la zone
+  des sous-titres (`zone_applied`) et garde à côté le relevé de l'image entière.
+  Un extrait trop court pour trancher n'est pas filtré.
 - La mesure qui a fixé le moteur et ces règles est dans
   [docs/evaluation-ocr.md](docs/evaluation-ocr.md).
 

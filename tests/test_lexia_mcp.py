@@ -22,7 +22,7 @@ class FakeLexia:
         self.status_calls = 0
         self.error = None
         self.empty = False
-        self.zone_hint = None
+        self.zone_applied = None
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -67,8 +67,11 @@ class FakeLexia:
                     status.update(transcript="00:00 Bonjour à tous", video_ext="mp4",
                                   subtitles=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous"}],
                                   segments=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous", "speaker": "Anne"}])
-                if done and fake.zone_hint:
-                    status.update(zone_hint=fake.zone_hint)
+                if done and fake.zone_applied:
+                    status.update(zone_applied=fake.zone_applied,
+                                  full_subtitles=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous"},
+                                                  {"start": 2.0, "end": 3.0, "text": "DECOR"}],
+                                  full_transcript="00:00 Bonjour à tous\n00:02 DECOR")
                 if done and fake.empty:
                     status.update(transcript="", subtitles=[])
                 self.reply(200, status)
@@ -109,12 +112,14 @@ class LexiaToolTests(unittest.TestCase):
         srt = next(Path(f) for f in result["fichiers"] if f.endswith(".srt")).read_text(encoding="utf-8")
         self.assertTrue(srt.startswith("1\n00:00:00,000 --> 00:00:01,000\nBonjour à tous\n"))
 
-    def test_a_zone_hint_is_given_to_the_agent(self):
-        self.assertNotIn("zone_conseillee", lexia_mcp.lire_sous_titres("https://a.b/v"))
-        self.fake.zone_hint = "bas"
+    def test_an_applied_zone_is_told_and_the_whole_frame_record_kept(self):
+        self.assertNotIn("zone_appliquee", lexia_mcp.lire_sous_titres("https://a.b/v"))
+        self.fake.zone_applied = "bas"
         result = lexia_mcp.lire_sous_titres("https://a.b/v")
-        self.assertEqual(result["zone_conseillee"], "bas")
-        self.assertIn('zone="bas"', result["conseil"])
+        self.assertEqual(result["zone_appliquee"], "bas")
+        whole = next(Path(f) for f in result["fichiers"] if f.endswith("releve-image-entiere.txt"))
+        self.assertIn(whole.name, result["note"])
+        self.assertEqual(whole.read_text(encoding="utf-8"), "00:00 Bonjour à tous\n00:02 DECOR")
 
     def test_a_video_without_captions_is_said_plainly(self):
         self.fake.empty = True
