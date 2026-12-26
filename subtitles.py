@@ -1,0 +1,122 @@
+"""Lecture des sous-titres incrustes dans une video.
+
+FFmpeg livre les images de la zone choisie a cadence fixe ; seules les images
+qui changent passent au moteur de lecture, puis les lectures sont fusionnees
+en sous-titres horodates.
+"""
+
+import json
+import subprocess
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+
+FFMPEG_BIN = "ffmpeg"
+FFPROBE_BIN = "ffprobe"
+MEDIA_TIMEOUT = 300  # secondes sans aucune image avant d'abandonner FFmpeg
+
+# Fractions verticales de l'image ; None : image entiere.
+ZONES: dict[str, tuple[float, float] | None] = {
+    "ecran": None,
+    "haut": (0.0, 1 / 3),
+    "milieu": (1 / 3, 2 / 3),
+    "bas": (2 / 3, 1.0),
+}
+SAMPLE_FPS = 10   # un sous-titre de reseau social peut ne rester qu'un tiers de seconde
+MAX_WIDTH = 720
+FINGERPRINT_WIDTH = 64
+CHANGE_THRESHOLD = 4.0  # ecart moyen sur 0-255 entre deux empreintes
+
+
+def _probe(path: Path) -> tuple[int, int, float]:
+    result = subprocess.run(
+        [FFPROBE_BIN, "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path)],
+        capture_output=True, text=True, timeout=MEDIA_TIMEOUT)
+    if result.returncode != 0:
+        raise ValueError("Fichier vidéo illisible.")
+    info = json.loads(result.stdout or "{}")
+    streams = info.get("streams") or []
+    if not streams or not streams[0].get("width"):
+        raise ValueError("Aucune image vidéo dans ce fichier.")
+    duration = float(info.get("format", {}).get("duration") or 0)
+    return int(streams[0]["width"]), int(streams[0]["height"]), duration
+
+
+def video_duration(path: Path) -> float:
+    """Duree de la video en secondes ; ValueError si le fichier n'a pas d'image."""
+    return _probe(path)[2]
+
+
+def _output_size(width: int, height: int, zone: str) -> tuple[int, int, int, int]:
+    """Bande recadree (y, hauteur) puis taille de sortie (largeur, hauteur), toutes paires."""
+    bounds = ZONES[zone]
+    if bounds is None:
+        y, crop_height = 0, height // 2 * 2
+    else:
+        y = int(height * bounds[0]) // 2 * 2
+        crop_height = (int(height * bounds[1]) - y) // 2 * 2
+    out_width = min(MAX_WIDTH, width) // 2 * 2
+    # Meme arrondi que le "-2" de scale : hauteur proportionnelle, ramenee au pair le plus proche.
+    out_height = max(2, round(crop_height * out_width / width / 2) * 2)
+    return y, crop_height, out_width, out_height
+
+
+def sample_frames(path: Path, zone: str, start: float = 0, end: float | None = None
+                  ) -> Iterator[tuple[float, np.ndarray]]:
+    """Images de la zone en niveaux de gris, SAMPLE_FPS par seconde, avec leur temps dans la video."""
+    width, height, _ = _probe(path)
+    y, crop_height, out_width, out_height = _output_size(width, height, zone)
+    cmd = [FFMPEG_BIN, "-v", "error", "-nostdin"]
+    if start:
+        cmd += ["-ss", str(start)]
+    cmd += ["-i", str(path)]
+    if end is not None:
+        cmd += ["-t", str(end - start)]
+    cmd += ["-an", "-vf",
+            f"fps={SAMPLE_FPS},crop=iw:{crop_height}:0:{y},scale={out_width}:{out_height},format=gray",
+            "-f", "rawvideo", "pipe:1"]
+    frame_size = out_width * out_height
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        last_data = [time.monotonic()]
+        done = threading.Event()
+
+        def watchdog():
+            while not done.wait(5):
+                if time.monotonic() - last_data[0] > MEDIA_TIMEOUT:
+                    proc.kill()
+                    return
+
+        threading.Thread(target=watchdog, daemon=True).start()
+        try:
+            index = 0
+            while True:
+                chunk = proc.stdout.read(frame_size)
+                if len(chunk) < frame_size:
+                    break
+                last_data[0] = time.monotonic()
+                yield start + index / SAMPLE_FPS, np.frombuffer(chunk, np.uint8).reshape(out_height, out_width)
+                index += 1
+        finally:
+            done.set()
+            if proc.poll() is None:
+                proc.kill()
+    if proc.returncode not in (0, None) and index == 0:
+        raise ValueError("Lecture de la vidéo impossible.")
+
+
+def _fingerprint(frame: np.ndarray) -> np.ndarray:
+    block = max(1, frame.shape[1] // FINGERPRINT_WIDTH)
+    rows, cols = frame.shape[0] // block, frame.shape[1] // block
+    trimmed = frame[:rows * block, :cols * block].astype(np.float32)
+    return trimmed.reshape(rows, block, cols, block).mean(axis=(1, 3))
+
+
+def changed(previous: np.ndarray | None, frame: np.ndarray) -> bool:
+    """Vrai si la zone a assez change depuis l'image precedente pour meriter une lecture."""
+    if previous is None:
+        return True
+    return float(np.abs(_fingerprint(frame) - _fingerprint(previous)).mean()) > CHANGE_THRESHOLD
