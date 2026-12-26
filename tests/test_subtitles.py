@@ -41,7 +41,7 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual(len(frames), 30)
         self.assertAlmostEqual(frames[10][0], 1.0, places=2)
         self.assertEqual(frames[0][1].dtype, np.uint8)
-        self.assertEqual(frames[0][1].shape, (214, 360))
+        self.assertEqual(frames[0][1].shape, (320, 360))  # moitie basse
 
     def test_odd_sized_video_is_cropped_without_error(self):
         shape = next(subtitles.sample_frames(self.odd_video, "milieu"))[1].shape
@@ -107,6 +107,19 @@ class MergeTests(unittest.TestCase):
         cues = merge([("Bonjour à tous", 5), ("comment ça va", 5)])
         self.assertEqual([c.text for c in cues], ["Bonjour à tous", "comment ça va"])
         self.assertAlmostEqual(cues[1].start, 0.5)
+
+
+class JoinLinesTests(unittest.TestCase):
+    def test_pieces_are_read_top_to_bottom_then_left_to_right(self):
+        def box(x, y):
+            return [[x, y], [x + 50, y], [x + 50, y + 20], [x, y + 20]]
+        pieces = [(box(100, 52), "tous", 0.8), (box(0, 50), "Bonjour", 0.9), (box(0, 100), "on y va", 0.7)]
+        text, confidence = subtitles.join_lines(pieces)
+        self.assertEqual(text, "Bonjour tous on y va")
+        self.assertAlmostEqual(confidence, 0.8)
+
+    def test_nothing_read_gives_an_empty_text(self):
+        self.assertEqual(subtitles.join_lines([]), ("", 0.0))
 
 
 if __name__ == "__main__":

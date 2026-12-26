@@ -21,12 +21,13 @@ FFMPEG_BIN = "ffmpeg"
 FFPROBE_BIN = "ffprobe"
 MEDIA_TIMEOUT = 300  # secondes sans aucune image avant d'abandonner FFmpeg
 
-# Fractions verticales de l'image ; None : image entiere.
+# Fractions verticales de l'image ; None : image entiere. Des moities qui se chevauchent, et non
+# des tiers : les sous-titres des reseaux sociaux tombent souvent vers 60-80 % de la hauteur.
 ZONES: dict[str, tuple[float, float] | None] = {
     "ecran": None,
-    "haut": (0.0, 1 / 3),
-    "milieu": (1 / 3, 2 / 3),
-    "bas": (2 / 3, 1.0),
+    "haut": (0.0, 0.5),
+    "milieu": (0.25, 0.75),
+    "bas": (0.5, 1.0),
 }
 SAMPLE_FPS = 10   # un sous-titre de reseau social peut ne rester qu'un tiers de seconde
 MAX_WIDTH = 720
@@ -180,3 +181,25 @@ def merge_readings(readings: list[Reading], step: float = 1 / SAMPLE_FPS) -> lis
         current["seen"] += 1
     close()
     return cues
+
+
+def join_lines(pieces) -> tuple[str, float]:
+    """Remet les morceaux lus (boite, texte, confiance) dans l'ordre de lecture ; rend le texte et la confiance moyenne."""
+    if not pieces:
+        return "", 0.0
+    placed = []
+    for box, text, confidence in pieces:
+        ys = [point[1] for point in box]
+        placed.append(((min(ys) + max(ys)) / 2, max(ys) - min(ys), min(point[0] for point in box), text, confidence))
+    placed.sort()
+    lines, line = [], [placed[0]]
+    for piece in placed[1:]:
+        # Meme ligne si le centre est a moins d'une demi-hauteur de celui de la ligne en cours.
+        if abs(piece[0] - line[0][0]) < max(piece[1], line[0][1]) / 2:
+            line.append(piece)
+        else:
+            lines.append(line)
+            line = [piece]
+    lines.append(line)
+    text = " ".join(piece[3] for row in lines for piece in sorted(row, key=lambda p: p[2]))
+    return text, sum(piece[4] for piece in placed) / len(placed)
