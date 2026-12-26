@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "lexia": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--script", "${CLAUDE_PLUGIN_ROOT}/lexia_mcp.py"]
+    }
+  }
+}
