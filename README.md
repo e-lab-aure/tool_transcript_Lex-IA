@@ -203,8 +203,10 @@ suivent sont recollés en phrases. Il se télécharge en SRT, TXT ou JSON (voir
   texte du décor hors de cette partie de l'image ; les sous-titres de réseaux
   sociaux tombent le plus souvent dans la moitié basse.
 - Le texte qui reste au même endroit presque toute la vidéo (tee-shirt, logo) est
-  écarté. Le reste du décor dans la zone lue (documents filmés, panneaux) peut
-  apparaître dans le relevé.
+  écarté. Seules les bandes horizontales où du texte apparaît souvent, celles des
+  sous-titres, sont gardées : un document filmé, affiché toute une scène sur
+  plusieurs lignes, en est en bonne partie écarté. Celui qui croise la bande des
+  sous-titres reste : sur ces vidéos, la zone `bas` donne le relevé le plus propre.
 - La mesure qui a fixé le moteur et ces règles est dans
   [docs/evaluation-ocr.md](docs/evaluation-ocr.md).
 

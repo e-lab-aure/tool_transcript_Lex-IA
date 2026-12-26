@@ -25,9 +25,10 @@ chaque réponse donne ce dossier et la liste des fichiers.
    `telecharger_video`, puis `lire_sous_titres` avec l'identifiant `tache` rendu :
    la vidéo n'est pas retéléchargée. Sinon, passez le lien directement.
 2. `lire_sous_titres` lit l'image entière par défaut. Si le relevé contient du
-   texte de décor (documents filmés, chiffres, panneaux), relancez avec la zone
-   où sont les sous-titres : `bas` (moitié basse, le cas le plus courant),
-   `milieu` ou `haut`.
+   texte de décor (documents filmés, chiffres, noms, panneaux), relancez avec la
+   zone où sont les sous-titres : `bas` (moitié basse, le cas le plus courant),
+   `milieu` ou `haut`. Sur une vidéo qui filme des documents, la zone `bas`
+   donne un relevé nettement plus propre que l'image entière.
 3. Si l'audio compte aussi, appelez `transcrire` sur la même source et recoupez :
    un sous-titre incrusté reprend souvent la parole, et chacun corrige les
    erreurs de l'autre.
@@ -50,5 +51,6 @@ cours : appelez `suivre` avec cette `tache`, autant de fois que nécessaire.
   introuvable ou expirée ». Les fichiers du dossier de sortie restent.
 - La lecture vise les sous-titres de réseaux sociaux en français et en anglais.
   Le texte qui reste au même endroit presque toute la vidéo (tee-shirt, logo) est
-  écarté ; le reste du décor dans la zone lue peut apparaître dans le relevé.
+  écarté, et seules les bandes où les sous-titres apparaissent sont gardées ; le
+  décor qui croise ces bandes peut rester dans le relevé.
 - Fichier local à transcrire : 512 Mio au plus ; au-delà, passez par un lien.

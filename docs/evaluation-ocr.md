@@ -137,3 +137,40 @@ texte à moins de 8 % du centre, les deux autres vidéos ne changent pas. Il
 reste plus de 130 sous-titres sur XR-QCIZaJtc, donc l'essentiel du décor, et
 le filtre perdrait les sous-titres alignés à gauche et les lignes que le moteur
 coupe en deux morceaux. Il est écarté aussi.
+
+## Bandes des sous-titres (retenu)
+
+Une vidéo place ses sous-titres aux mêmes hauteurs et les change toutes les une
+à trois secondes ; un document filmé s'étale sur plusieurs lignes et reste
+affiché toute une scène. On compte, par bande de 5 % de la hauteur, les textes
+qui apparaissent (absents de l'image précédente), après le filtre du décor fixe.
+Les bandes qui en ont au moins 30 % de la plus active, et leurs voisines, sont
+gardées ; le reste est écarté. Le filtre du décor passe d'abord : un tee-shirt
+lu « AIS », « RIS », « CAIS » d'une image à l'autre compterait sinon comme
+autant d'apparitions et masquerait la bande des sous-titres (« Finances » tombait
+à 4/15 sur l'image entière).
+
+Rejoué sur les lectures gardées (zone `bas`), mêmes 15 moments :
+
+| Part de la bande la plus active | XR-QCIZaJtc | pBJS4PscRLA | zJzr3WJrtkE |
+|---|---|---|---|
+| sans bandes | 1/15 | 10/15 | 13/15 |
+| 40 % | 9/15 | 4/15 | 13/15 |
+| 30 % (retenu) | 9/15 | 10/15 | 13/15 |
+| 25 % | 9/15 | 10/15 | 13/15 |
+| 20 % | 2/15 | 10/15 | 13/15 |
+
+« Finances » a deux bandes de sous-titres, la seconde à 37 % de la première :
+le seuil tient de 25 % à 37 %, 30 % est au milieu.
+
+Lecture réelle sur la carte graphique :
+
+| Zone | XR-QCIZaJtc | pBJS4PscRLA | zJzr3WJrtkE |
+|---|---|---|---|
+| image entière (défaut) | 2/15 | 10/15 | 13/15 |
+| bas | 9/15 | 10/15 | 13/15 |
+
+Sur l'image entière, les documents filmés de XR-QCIZaJtc couvrent toutes les
+hauteurs, y compris celle des sous-titres : la zone `bas` reste le bon réglage
+pour ce type de vidéo, et la compétence `lexia` le dit aux agents. La couleur
+n'est pas utilisée : les images sont lues en niveaux de gris.

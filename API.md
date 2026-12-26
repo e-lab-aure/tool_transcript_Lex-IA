@@ -621,8 +621,9 @@ of the video even for an excerpt. `transcript` joins chunks less than 1.5 s
 apart into one line, prefixed by its time; a line also ends at a sentence end
 and after 10 s. A video without captions finishes `done` with an
 empty list. Text that stays at the same place for most of the video (a T-shirt,
-a logo) is dropped; other background text inside the zone can remain in the
-record. The video itself is not kept: download it first with
+a logo) is dropped, then only the horizontal bands where text often appears
+(the caption bands) are kept. Background text crossing a caption band can
+remain in the record. The video itself is not kept: download it first with
 `/download-video` to keep it.
 
 ### 18. `GET /subtitles/<job_id>.<srt|txt|json>` - Download the subtitle record

@@ -47,6 +47,13 @@ STATIC_RUNS = 5
 STATIC_GAP = 3           # images sans le texte qui separent deux apparitions
 VARIANT_SIMILARITY = 0.6  # lectures voisines d'un meme decor ("RIS", "AIS", "CAIS")
 
+# Bandes des sous-titres : une video place ses sous-titres aux memes hauteurs et les change
+# toutes les une a trois secondes, alors qu'un document filme s'etale sur plusieurs lignes et
+# reste affiche toute une scene. On garde les bandes ou du texte apparait souvent, au moins
+# 30 % de la plus active, et leurs voisines (mesure : docs/evaluation-ocr.md).
+CAPTION_ROW = 0.05
+CAPTION_SHARE = 0.3
+
 OCR_LABEL = "PaddleOCR PP-OCRv5 latin (RapidOCR 3.10.1)"
 
 logger = logging.getLogger(__name__)
@@ -286,6 +293,40 @@ def drop_static(pieces: list, static: set[tuple[int, int, str]], shape: tuple[in
     return kept
 
 
+def _row(box, shape: tuple[int, int]) -> int:
+    cy = sum(point[1] for point in box) / len(box)
+    return round(cy / shape[0] / CAPTION_ROW)
+
+
+def caption_rows(frames: list[list], shape: tuple[int, int]) -> set[int]:
+    """Bandes horizontales ou du texte apparait souvent, avec leurs voisines : celles des sous-titres."""
+    births, seen = Counter(), set()
+    for pieces in frames:
+        now = {(_row(box, shape), normalize(text)) for box, text, _ in pieces}
+        births.update(row for row, _ in now - seen)
+        seen = now
+    if not births:
+        return set()
+    top = max(births.values())
+    return {row + step for row, count in births.items() if count >= CAPTION_SHARE * top for step in (-1, 0, 1)}
+
+
+def keep_caption_rows(pieces: list, rows: set[int], shape: tuple[int, int]) -> list:
+    return [piece for piece in pieces if _row(piece[0], shape) in rows]
+
+
+def keep_captions(frames: list[list], shape: tuple[int, int]) -> list[list]:
+    """Morceaux de chaque image, sans le decor fixe ni le texte hors des bandes des sous-titres.
+
+    Le decor fixe part en premier : ses variantes de lecture ("AIS", "RIS") compteraient
+    comme autant d'apparitions et feraient passer sa bande devant celle des sous-titres.
+    """
+    static = static_text(frames, shape)
+    frames = [drop_static(found, static, shape) for found in frames]
+    rows = caption_rows(frames, shape)
+    return [keep_caption_rows(found, rows, shape) for found in frames]
+
+
 def read_subtitles(path: Path, zone: str, start: float = 0, end: float | None = None,
                    engine: Callable[[np.ndarray], list] | None = None,
                    progress: Callable[[float], None] | None = None) -> list[Cue]:
@@ -306,7 +347,5 @@ def read_subtitles(path: Path, zone: str, start: float = 0, end: float | None = 
     if not frames:
         return []
     shape = previous.shape
-    static = static_text(frames, shape)
-    readings = [Reading(moment, *join_lines(drop_static(found, static, shape)))
-                for moment, found in zip(times, frames)]
+    readings = [Reading(moment, *join_lines(found)) for moment, found in zip(times, keep_captions(frames, shape))]
     return merge_readings(readings)
