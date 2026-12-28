@@ -146,8 +146,8 @@ def _write(folder: Path, name: str, text: str) -> str:
     return str(path)
 
 
-def _save_video(job_id: str, folder: Path, extension: str) -> str:
-    path = folder / f"video.{extension or 'mp4'}"
+def _save_media(job_id: str, folder: Path, name: str) -> str:
+    path = folder / name
     with _open(f"/download-video-file/{job_id}", timeout=600) as response, open(path, "wb") as out:
         while chunk := response.read(CHUNK):
             out.write(chunk)
@@ -160,8 +160,11 @@ def _finish(job_id: str, job: dict) -> dict:
     folder = _output_folder(job.get("title"), kind, job_id)
     result = {"tache": job_id, "etat": "done", "titre": job.get("title") or "", "dossier": str(folder)}
     if kind == "video":
-        result["video"] = _save_video(job_id, folder, job.get("video_ext"))
-        result["fichiers"] = [result["video"]]
+        media = "audio" if job.get("audio_only") else "video"
+        result[media] = _save_media(job_id, folder, f"{media}.{job.get('video_ext') or 'mp4'}")
+        result["fichiers"] = [result[media]]
+        result["suite"] = (f"Si la transcription n'a pas déjà été demandée, proposez-la à l'utilisateur (texte et "
+                           f"sous-titres .srt) : transcrire avec {job_id}, sans nouveau téléchargement.")
         return result
     if kind == "subtitles":
         rows = job.get("subtitles") or []
@@ -204,14 +207,18 @@ def _wait(job_id: str) -> dict:
 
 def transcrire(source: str, langue: str = "auto", voix: bool = False,
                debut: int | None = None, fin: int | None = None) -> dict:
-    """Transcrit l'audio d'un lien (YouTube et tout site lu par yt-dlp) ou d'un fichier de ce PC.
+    """Transcrit l'audio d'un lien (YouTube et tout site lu par yt-dlp), d'un telechargement ou d'un fichier de ce PC.
 
-    source : un lien ou le chemin d'un fichier audio ou video de ce PC.
+    source : un lien, l'identifiant de tache rendu par telecharger_video (rien n'est
+    retelecharge) ou le chemin d'un fichier audio ou video de ce PC.
     langue : "auto", "fr", "en"... ; voix : separer les personnes qui parlent ;
     debut / fin : extrait en secondes. Ecrit transcription.txt, .srt et .json dans le
     dossier de sortie et rend le texte. Si l'etat n'est pas "done", appelez suivre.
     """
     options = {"language": langue, "diarize": voix, **_clip(debut, fin)}
+    task = _task_id(source)
+    if task:
+        return _wait(_post_json("/transcribe", {"video_job_id": task, **options}))
     if _is_link(source):
         return _wait(_post_json("/transcribe", {"url": source.strip(), **options}))
     file = Path(source).expanduser()
@@ -224,10 +231,12 @@ def transcrire(source: str, langue: str = "auto", voix: bool = False,
 
 
 def telecharger_video(lien: str, qualite: str = "720") -> dict:
-    """Telecharge une video (YouTube et tout site lu par yt-dlp) dans le dossier de sortie.
+    """Telecharge une video, ou seulement son son, dans le dossier de sortie (YouTube et tout site lu par yt-dlp).
 
-    qualite : "best", "1080", "720" ou "480". Rend le chemin de la video et l'identifiant
-    de tache, a passer a lire_sous_titres pour lire ses sous-titres sans la retelecharger.
+    qualite : "best", "1080", "720", "480", "240" (video legere, quand l'image compte peu)
+    ou "audio" (son seul : podcast filme, discussion). Rend le chemin du fichier (video ou
+    audio) et l'identifiant de tache, a passer a transcrire, ou a lire_sous_titres pour une
+    video, sans rien retelecharger. Proposez toujours la transcription a l'utilisateur.
     """
     return _wait(_post_json("/download-video", {"url": lien.strip(), "quality": qualite}))
 

@@ -5,7 +5,7 @@
     {
       "name": "lexia",
       "source": "./agent/plugin",
-      "description": "Transcription, téléchargement vidéo et lecture des sous-titres incrustés avec LEX-IA, sur ce PC."
+      "description": "Transcription, téléchargement d'une vidéo ou de son seul son, et lecture des sous-titres incrustés avec LEX-IA, sur ce PC."
     }
   ]
 }

@@ -23,6 +23,7 @@ class FakeLexia:
         self.error = None
         self.empty = False
         self.zone_applied = None
+        self.audio_only = False
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -64,7 +65,8 @@ class FakeLexia:
                 done = job["polls"] > fake.finish_after_polls
                 status = {"kind": job["kind"], "status": "done" if done else "reading", "title": "Mon titre"}
                 if done and query != "summary=1":
-                    status.update(transcript="00:00 Bonjour à tous", video_ext="mp4",
+                    status.update(transcript="00:00 Bonjour à tous", video_ext="m4a" if fake.audio_only else "mp4",
+                                  audio_only=fake.audio_only,
                                   subtitles=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous"}],
                                   segments=[{"start": 0.0, "end": 1.0, "text": "Bonjour à tous", "speaker": "Anne"}])
                 if done and fake.zone_applied:
@@ -174,6 +176,21 @@ class LexiaToolTests(unittest.TestCase):
         self.assertEqual(self.fake.bodies["/download-video"], {"url": "https://a.b/v", "quality": "720"})
         self.assertEqual(Path(result["video"]).read_bytes(), b"VIDEO")
         self.assertEqual(Path(result["video"]).name, "video.mp4")
+        self.assertIn(f"transcrire avec {result['tache']}", result["suite"])
+
+    def test_sound_only_download_gives_an_audio_file(self):
+        self.fake.audio_only = True
+        result = lexia_mcp.telecharger_video("https://a.b/v", qualite="audio")
+        self.assertEqual(self.fake.bodies["/download-video"]["quality"], "audio")
+        self.assertEqual(Path(result["audio"]).name, "audio.m4a")
+        self.assertEqual(result["fichiers"], [result["audio"]])
+        self.assertNotIn("video", result)
+
+    def test_a_download_task_is_transcribed_without_an_upload(self):
+        task = lexia_mcp.telecharger_video("https://a.b/v")["tache"]
+        lexia_mcp.transcrire(task, langue="fr")
+        self.assertEqual(self.fake.bodies["/transcribe"], {"video_job_id": task, "language": "fr", "diarize": False})
+        self.assertEqual(self.fake.uploads, {})
 
     def test_unreachable_lexia_gives_one_clear_error(self):
         with patch.dict(os.environ, {"LEXIA_URL": "http://127.0.0.1:9"}):

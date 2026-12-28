@@ -1,6 +1,6 @@
 ---
 name: lexia
-description: Transcrire un audio ou une vidéo, télécharger une vidéo, lire le texte incrusté dans une vidéo (sous-titres de TikTok, Reels, Shorts), ou croiser ce qui s'affiche et ce qui se dit pour en faire la synthèse, avec LEX-IA sur ce PC. À utiliser dès qu'il faut le texte d'une vidéo, ce qui s'y dit ou ce qui s'y lit, une transcription, des sous-titres, un résumé fiable d'une vidéo, ou garder une vidéo en local.
+description: Transcrire un audio ou une vidéo, télécharger une vidéo ou seulement son son (podcast filmé, discussion), lire le texte incrusté dans une vidéo (sous-titres de TikTok, Reels, Shorts), ou croiser ce qui s'affiche et ce qui se dit pour en faire la synthèse, avec LEX-IA sur ce PC. À utiliser dès qu'il faut le texte d'une vidéo, ce qui s'y dit ou ce qui s'y lit, une transcription, des sous-titres, un résumé fiable d'une vidéo, ou garder une vidéo en local.
 ---
 
 # LEX-IA
@@ -14,11 +14,24 @@ chaque réponse donne ce dossier et la liste des fichiers.
 
 | Besoin | Outil |
 |---|---|
-| Ce qui se **dit** (audio d'un lien ou d'un fichier local) | `transcrire` |
+| Ce qui se **dit** (audio d'un lien, d'un téléchargement ou d'un fichier local) | `transcrire` |
 | Ce qui se **lit** à l'écran (sous-titres incrustés) | `lire_sous_titres` |
 | Garder la vidéo sur ce PC | `telecharger_video` |
+| Garder seulement le son, ou une vidéo légère | `telecharger_video` avec `qualite="audio"` ou `"240"` |
 | Aligner l'écran et la voix d'une même vidéo | `comparer` |
 | Une tâche rendue avec un état autre que `done` | `suivre` |
+
+## Télécharger, puis proposer la transcription
+
+- Quand seul le son compte (podcast filmé, entretien, discussion), prenez
+  `qualite="audio"`. Si l'utilisateur veut garder une image sans le poids,
+  prenez `"240"` : environ sept fois moins lourd qu'en 1080p.
+- Après chaque téléchargement, proposez la transcription, en texte ou en
+  sous-titres (`transcription.txt` et `.srt` sont écrits ensemble), sauf si elle
+  est déjà demandée : dans ce cas, enchaînez sans poser la question.
+- Pour transcrire, passez la `tache` du téléchargement à `transcrire` : rien
+  n'est retéléchargé. Pour une discussion, `voix=true` sépare les personnes.
+- Un téléchargement en son seul n'a pas de sous-titres incrustés à lire.
 
 ## Analyser une vidéo : écran, voix et synthèse
 
@@ -29,8 +42,8 @@ Quand on demande ce que dit et montre une vidéo, ou un résumé fiable :
    `zone_appliquee`, le relevé est déjà limité à la zone des sous-titres ; celui
    de l'image entière est dans `releve-image-entiere.txt`, à lire si un
    sous-titre semble manquer.
-3. `transcrire` avec le chemin `video` rendu à l'étape 1 (la vidéo n'est pas
-   retéléchargée), `langue` si vous la connaissez.
+3. `transcrire` avec la même `tache` (la vidéo n'est pas retéléchargée ; passé
+   24 h, donnez le chemin `video`), `langue` si vous la connaissez.
 4. `comparer` avec la `tache` des sous-titres retenus et celle de la
    transcription : pour chaque phrase dite, les sous-titres affichés au même
    moment, puis le texte affiché sans parole (titres, chiffres, documents).
@@ -91,4 +104,5 @@ cours : appelez `suivre` avec cette `tache`, autant de fois que nécessaire.
   bande la plus riche) peut être écartée avec le décor.
 - Une erreur sur un extrait donne la durée de la vidéo : corrigez `debut` ou
   `fin` d'après elle.
-- Fichier local à transcrire : 512 Mio au plus ; au-delà, passez par un lien.
+- Fichier local à transcrire : 512 Mio au plus ; au-delà, passez par un lien ou
+  par la `tache` du téléchargement.
