@@ -298,15 +298,6 @@
                 <button type="button" id="btn-test-diarize" onclick="testDiarize()">Vérifier la détection des voix</button>
                 <span id="diarize-test-result" class="subtle" role="status"></span>
               </div>
-              <div class="row" id="video-quality-tools" hidden>
-                <label for="video-quality">Qualité de la vidéo téléchargée</label>
-                <select id="video-quality">
-                  <option value="best">Meilleure disponible</option>
-                  <option value="1080">1080p maximum</option>
-                  <option value="720">720p maximum</option>
-                  <option value="480">480p maximum</option>
-                </select>
-              </div>
               <div class="row" id="btn-test-group" hidden>
                 <span class="subtle">Transcrire seulement le début</span>
                 <button class="btn-test" type="button" data-secs="15">15 s</button>
@@ -323,7 +314,19 @@
         </div>
         <div class="row form-submit">
           <button type="submit" class="primary" id="btn-submit">Transcrire</button>
-          <button type="button" id="btn-submit-video" hidden>Télécharger la vidéo</button>
+        </div>
+        <div class="row" id="download-tools" hidden>
+          <label for="video-quality">Ou télécharger</label>
+          <select id="video-quality">
+            <option value="best">Vidéo, meilleure qualité</option>
+            <option value="1080">Vidéo 1080p</option>
+            <option value="720">Vidéo 720p</option>
+            <option value="480">Vidéo 480p</option>
+            <option value="240">Vidéo légère (240p)</option>
+            <option value="audio">Son seul</option>
+          </select>
+          <label class="check"><input type="checkbox" id="toggle-download-transcribe" /> <span>Transcrire en même temps</span></label>
+          <button type="button" id="btn-submit-video">Télécharger la vidéo</button>
         </div>
         <div class="status-bar" id="status-bar" role="status">
           <div class="spinner" id="spinner" aria-hidden="true"></div>
@@ -397,8 +400,9 @@
         </div>
         <div class="row">
           <a class="button primary" id="btn-video-save" download>Enregistrer la vidéo</a>
-          <button type="button" id="btn-video-transcribe">Réutiliser ce lien</button>
+          <button type="button" id="btn-video-transcribe">Transcrire</button>
         </div>
+        <p class="subtle">La transcription s’exporte en texte ou en sous-titres (.srt, .vtt).</p>
       </div>
     </section>
 
@@ -554,6 +558,7 @@
     const progressFill  = document.getElementById('progress-fill');
     const progressLabel = document.getElementById('progress-label');
     const btnSubmitVideo = document.getElementById('btn-submit-video');
+    const videoQuality   = document.getElementById('video-quality');
     const videoCard      = document.getElementById('video-card');
     const consoleBar     = document.getElementById('console-bar');
     const resultFeedback = document.getElementById('result-feedback');
@@ -595,8 +600,7 @@
 
     function updateSourceActions() {
       const hasLink = !!urlInput.value.trim();
-      btnSubmitVideo.hidden = !hasLink;
-      document.getElementById('video-quality-tools').hidden = !hasLink;
+      document.getElementById('download-tools').hidden = !hasLink;
     }
 
     function setFile(f) {
@@ -711,6 +715,7 @@
       downloading: 'Téléchargement de la vidéo', merging: 'Assemblage de l’image et du son',
       done: 'Vidéo prête à enregistrer',
     };
+    const AUDIO_LABELS = { ...LABELS, downloading: 'Téléchargement du son', done: 'Son prêt à enregistrer' };
     function setStatus(state, extra = '', labels = LABELS) {
       statusBar.classList.add('visible');
       const label = (labels[state] || 'Traitement en cours') + (extra ? ' · ' + extra : '');
@@ -742,12 +747,13 @@
     function setSubmitsDisabled(disabled) {
       btnSubmit.disabled = disabled; btnSubmitVideo.disabled = disabled;
       document.getElementById('btn-open-viewer').disabled = disabled;
+      document.getElementById('btn-video-transcribe').disabled = disabled;
       document.getElementById('btn-resume-job').disabled = disabled;
       document.getElementById('btn-open-draft').disabled = disabled;
       btnTests.forEach(b => b.disabled = disabled);
     }
 
-    function startPolling(jobId, { sourceUrl, promptNames, recognizeNames } = {}) {
+    function startPolling(jobId, { transcription, promptNames, recognizeNames } = {}) {
       lastJobId = jobId;
       rememberJob(jobId, recognizeNames);
       let failures = 0;
@@ -755,7 +761,7 @@
         try {
           const job = await fetchJob('/status/' + jobId + '?summary=1');
           const isVideo = job.kind === 'video';
-          setStatus(job.status, job.title || '', isVideo ? VIDEO_LABELS : LABELS);
+          setStatus(job.status, job.title || '', !isVideo ? LABELS : job.audio_only ? AUDIO_LABELS : VIDEO_LABELS);
           if (consoleBar.open) {
             try {
               await pollLogs(jobId);
@@ -783,9 +789,10 @@
             const result = isVideo ? job : await fetchJob('/status/' + jobId);
             if (_tpDuration) _tpUpdate(_tpDuration);
             setConsoleDot('done');
-            if (isVideo) showVideoResult(result, jobId, sourceUrl);
+            if (isVideo) showVideoResult(result, jobId, !transcription);
             else await showResult(result, jobId, { promptNames, recognizeNames });
             setSubmitsDisabled(false);
+            if (transcription) await transcribeDownload(jobId, transcription);
             return;
           }
           failures = 0;
@@ -841,37 +848,57 @@
       if (btnSubmitVideo.disabled) return;
       const url = readLink(urlInput);
       if (!url) return;
+      let transcription;
+      if (document.getElementById('toggle-download-transcribe').checked) {
+        transcription = transcriptionOptions();
+        if (!transcription || !canReplaceTranscript()) return;
+      }
       initJob();
       setSubmitsDisabled(true);
       setStatus('queued', '', VIDEO_LABELS);
       try {
         const data = await fetchJob('/download-video', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url, quality: document.getElementById('video-quality').value }),
+          body: JSON.stringify({ url, quality: videoQuality.value }),
         });
-        startPolling(data.job_id, { sourceUrl: url });
+        startPolling(data.job_id, { transcription });
       } catch (error) {
         showError(error.message);
       }
     }
 
-    function showVideoResult(job, jobId, url) {
-      document.getElementById('video-title').textContent = job.title || 'Vidéo';
+    // Transcrit le fichier déjà téléchargé sur l'ordinateur de LEX-IA, sans le récupérer de nouveau.
+    async function transcribeDownload(videoJobId, options) {
+      if (btnSubmit.disabled) return;
+      const naming = voiceOptions(options.diarize);
+      initJob();
+      setSubmitsDisabled(true);
+      setStatus('queued');
+      try {
+        const data = await fetchJob('/transcribe', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ video_job_id: videoJobId, ...options }),
+        });
+        startPolling(data.job_id, naming);
+      } catch (error) {
+        showError(error.message);
+      }
+    }
+
+    function showVideoResult(job, jobId, focus) {
+      document.getElementById('video-heading').textContent = job.audio_only ? 'Votre audio est prêt' : 'Votre vidéo est prête';
+      document.getElementById('video-title').textContent = job.title || (job.audio_only ? 'Audio' : 'Vidéo');
       document.getElementById('video-ext').textContent   = (job.video_ext || 'mp4').toUpperCase();
       document.getElementById('video-size').textContent  = job.file_size_mb != null ? job.file_size_mb + ' Mo' : '';
-      document.getElementById('btn-video-save').href = '/download-video-file/' + jobId;
-      const reuse = document.getElementById('btn-video-transcribe');
-      reuse.hidden = !url;
-      reuse.onclick = () => {
-        if (urlInput.value !== url) {
-          urlInput.value = url;
-          clearFile();
-          resetClip();
-          updateSourceActions();
-        }
-        urlInput.focus();
+      const save = document.getElementById('btn-video-save');
+      save.href = '/download-video-file/' + jobId;
+      save.textContent = job.audio_only ? 'Enregistrer l’audio' : 'Enregistrer la vidéo';
+      document.getElementById('btn-video-transcribe').onclick = () => {
+        const options = transcriptionOptions();
+        if (options && canReplaceTranscript()) return transcribeDownload(jobId, options);
       };
       videoCard.classList.add('visible');
+      if (!focus) return;
       document.getElementById('video-heading').focus();
       videoCard.scrollIntoView({ block: 'start' });
     }
@@ -937,7 +964,9 @@
         : `Extrait de ${fmtTime(start)} à ${fmtTime(end)}`;
       document.getElementById('clip-summary').textContent = clipped ? label : '';
       btnSubmit.textContent = clipped ? 'Transcrire l’extrait' : 'Transcrire';
-      btnSubmitVideo.textContent = clipped ? 'Télécharger la vidéo entière' : 'Télécharger la vidéo';
+      btnSubmitVideo.textContent = videoQuality.value === 'audio'
+        ? (clipped ? 'Télécharger le son entier' : 'Télécharger le son')
+        : (clipped ? 'Télécharger la vidéo entière' : 'Télécharger la vidéo');
     }
 
     function resetClip() {
@@ -947,6 +976,7 @@
       updateClipSelection();
     }
     [clipStart, clipEnd].forEach(input => input.addEventListener('input', updateClipSelection));
+    videoQuality.addEventListener('change', updateClipSelection);
     document.getElementById('btn-clip-reset').addEventListener('click', () => { resetClip(); btnSubmit.focus(); });
 
     function voiceOptions(diarize) {

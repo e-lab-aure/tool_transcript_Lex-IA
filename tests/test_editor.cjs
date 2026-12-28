@@ -45,7 +45,7 @@ const document = {
   querySelectorAll: () => [],
 };
 const context = vm.createContext({
-  document, window: { addEventListener() {} }, AbortSignal,
+  document, window: { addEventListener() {} }, AbortSignal, URL,
   localStorage: {
     getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
   },
@@ -82,7 +82,7 @@ async function run() {
   assert.equal(vm.runInContext("Number.isNaN(clipSeconds('12:70'))", context), true);
   vm.runInContext(`urlInput.value = 'https://www.youtube.com/watch?v=test'`, context);
   document.getElementById('url-input').events.input();
-  assert.equal(document.getElementById('btn-submit-video').hidden, false);
+  assert.equal(document.getElementById('download-tools').hidden, false);
   vm.runInContext("clipStart.value = '1:30'; clipEnd.value = '2:00'; updateClipSelection()", context);
   assert.equal(document.getElementById('clip-selection').hidden, false);
   assert.equal(document.getElementById('clip-summary').textContent, 'Extrait de 1:30 à 2:00');
@@ -90,7 +90,7 @@ async function run() {
   vm.runInContext("setFile({ name: 'extrait.wav', size: 1024 })", context);
   assert.equal(document.getElementById('url-input').value, '');
   assert.equal(document.getElementById('clip-selection').hidden, true);
-  assert.equal(document.getElementById('btn-submit-video').hidden, true);
+  assert.equal(document.getElementById('download-tools').hidden, true);
   document.querySelectorAll = () => [speakerRow('a', 'Alice'), speakerRow('b', 'Bob')];
   vm.runInContext('saveNames()', context);
   assert.match(transcript.value, /ALICE \(\d\d:\d\d\) : Salut Locuteur 1\./);
@@ -267,6 +267,43 @@ async function run() {
   assert.equal(vm.runInContext('currentJob.audio_available', context), false);
   assert.equal(vm.runInContext('currentVoiceJobId', context), null);
   assert.match(document.getElementById('result-feedback').textContent, /audio est indisponible/);
+
+  // Telechargement puis transcription du meme fichier : proposee avant (case) et apres (bouton).
+  const downloadFetch = context.fetch;
+  const sent = [];
+  context.setTimeout = handler => { handler(); };
+  context.clearTimeout = () => {};
+  context.fetch = async (url, options) => {
+    if (options?.method === 'POST') sent.push([url, JSON.parse(options.body)]);
+    const replies = {
+      '/download-video': { job_id: 'son' }, '/transcribe': { job_id: 'texte' },
+      '/status/son?summary=1': { kind: 'video', status: 'done', title: 'Podcast', audio_only: true, video_ext: 'm4a' },
+      '/status/texte?summary=1': { kind: 'transcription', status: 'error', error: 'fin du test' },
+    };
+    return { ok: true, json: async () => replies[url] };
+  };
+  const settle = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
+  vm.runInContext('transcriptDirty = false; setSubmitsDisabled(false)', context);
+  document.getElementById('url-input').value = 'https://a.b/v';
+  document.getElementById('lang-select').value = 'fr';
+  document.getElementById('video-quality').value = 'audio';
+  document.getElementById('toggle-download-transcribe').checked = false;
+  await vm.runInContext('startVideoDownload()', context);
+  await settle();
+  assert.deepEqual(sent, [['/download-video', { url: 'https://a.b/v', quality: 'audio' }]]);
+  assert.match(document.getElementById('video-heading').textContent, /audio/);
+  await document.getElementById('btn-video-transcribe').onclick();
+  assert.equal(sent[1][0], '/transcribe');
+  assert.equal(sent[1][1].video_job_id, 'son');
+  assert.equal(sent[1][1].language, 'fr');
+  await settle();
+  sent.length = 0;
+  document.getElementById('toggle-download-transcribe').checked = true;
+  await vm.runInContext('startVideoDownload()', context);
+  await settle();
+  assert.deepEqual(sent.map(([url]) => url), ['/download-video', '/transcribe']);
+  await settle();
+  context.fetch = downloadFetch;
 
   await vm.runInContext("setSubmitsDisabled(true); startPolling('expired')", context);
   assert.equal(document.getElementById('btn-submit').disabled, false);

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 import wave
@@ -685,6 +686,61 @@ class SubtitleJobTests(unittest.TestCase):
         for body, code in cases:
             with self.subTest(body=body):
                 self.assertEqual(self.client.post("/read-subtitles", json=body).status_code, code)
+
+    def download(self, quality):
+        """Lance /download-video sans reseau : rend le statut final et les options passees a yt-dlp."""
+        def fetch(job_id, url, format_args, *failure):
+            path = self.root / job_id / ("video.m4a" if quality == "audio" else "video.mp4")
+            path.write_bytes(b"media")
+            return path
+
+        with patch.object(app, "_fetch_video", side_effect=fetch) as fetched:
+            response = self.client.post("/download-video", json={"url": "https://a.b/v", "quality": quality})
+            job_id = response.json["job_id"]
+            for _ in range(200):
+                status = self.client.get(f"/status/{job_id}").json
+                if status["status"] in ("done", "error"):
+                    break
+                time.sleep(0.01)
+        return job_id, status, fetched.call_args.args[2]
+
+    def test_sound_only_download_keeps_no_image(self):
+        job_id, status, args = self.download("audio")
+        self.assertEqual((status["status"], status["audio_only"], status["video_ext"]), ("done", True, "m4a"))
+        self.assertIn("-x", args)
+        self.assertTrue(args[args.index("-f") + 1].startswith("ba"))
+        response = self.client.post("/read-subtitles", json={"video_job_id": job_id})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("que le son", response.json["error"])
+
+    def test_light_video_is_picked_by_the_short_side(self):
+        # Un filtre height<=240 ne trouverait rien sur une video verticale.
+        _, status, args = self.download("240")
+        self.assertFalse(status["audio_only"])
+        self.assertNotIn("height", " ".join(args))
+        self.assertTrue(args[args.index("-S") + 1].startswith("res:240,"))
+
+    def test_a_downloaded_file_is_transcribed_without_a_new_download(self):
+        video_id, video = self.video_job()
+        with patch.object(app, "_transcribe_source") as run:
+            response = self.client.post("/transcribe", json={"video_job_id": video_id, "language": "fr"})
+            app.transcription_queue.join()
+        self.assertEqual(response.status_code, 200)
+        source = run.call_args.args[1]
+        self.assertEqual(source.parent.name, response.json["job_id"])
+        self.assertEqual(run.call_args.kwargs["language"], "fr")
+        status = self.client.get(f"/status/{response.json['job_id']}").json
+        self.assertEqual((status["kind"], status["title"]), ("transcription", "Mon titre"))
+        self.assertTrue(video.is_file())
+
+    def test_transcribe_rejects_bad_download_ids(self):
+        video_id, _ = self.video_job()
+        running_id, _ = self.video_job(status="downloading")
+        for body, code in (({}, 400), ({"video_job_id": "pas-un-id"}, 400), ({"video_job_id": running_id}, 409),
+                           ({"url": "https://a.b/v", "video_job_id": video_id}, 400),
+                           ({"video_job_id": str(uuid.uuid4())}, 404)):
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post("/transcribe", json=body).status_code, code)
 
     def test_reading_from_a_link_starts_a_download_job(self):
         with patch.object(app, "_start_job", return_value=("", 200)) as start:

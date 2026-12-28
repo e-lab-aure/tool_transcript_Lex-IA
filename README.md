@@ -5,7 +5,8 @@ LEX-IA transcrit des enregistrements et des vidéos YouTube sur un ordinateur é
 ## Premiers pas
 
 1. Lance `tray.bat`. Quand l’icône près de l’horloge devient verte, double-clique dessus pour ouvrir LEX-IA.
-2. Colle un lien YouTube ou dépose un fichier dans la même zone, puis clique sur **Transcrire**. **Télécharger la vidéo** utilise le lien déjà saisi pour récupérer un MP4.
+2. Colle un lien YouTube ou dépose un fichier dans la même zone, puis clique sur **Transcrire**. Avec un lien, tu peux aussi télécharger la vidéo, une version légère (240p) ou le **son seul**, utile pour un podcast filmé ou une discussion. Coche **Transcrire en même temps** pour enchaîner avec la transcription, ou clique sur **Transcrire** une fois le fichier prêt : rien n'est retéléchargé, et le résultat s'exporte en texte ou en sous-titres.
+   Pour un podcast de 1 h 07, compte environ 700 Mo en 1080p, 100 Mo en 240p et 65 Mo pour le son seul.
 3. Une fois la transcription prête, choisis **Relire et corriger** pour modifier le texte en écoutant l’audio. Tu peux aussi exporter directement depuis le résultat.
 
 Pour un entretien dont tu connais les participants, coche **Distinguer les personnes qui parlent** et indique le **Nombre exact**. Pour une vidéo où tu connais seulement la limite, utilise **Nombre maximal**. Sinon, garde **Autodétection**.
@@ -215,7 +216,8 @@ suivent sont recollés en phrases. Il se télécharge en SRT, TXT ou JSON (voir
 ## Utiliser LEX-IA depuis un agent
 
 Le serveur d'outils [agent/plugin/lexia_mcp.py](agent/plugin/lexia_mcp.py) donne
-aux agents cinq outils : `transcrire`, `telecharger_video`, `lire_sous_titres`,
+aux agents cinq outils : `transcrire`, `telecharger_video` (vidéo, vidéo
+légère ou son seul), `lire_sous_titres`,
 `comparer` (aligne dans le temps l'écran et la voix d'une même vidéo, pour en
 faire la synthèse) et `suivre`. Il parle à LEX-IA sur ce PC seulement : LEX-IA doit tourner.
 

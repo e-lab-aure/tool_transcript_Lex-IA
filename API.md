@@ -209,7 +209,8 @@ No parameters.
 
 ### 3. `POST /transcribe` - Async transcription from YouTube URL
 
-Queues a transcription job for a YouTube video. Returns immediately with a
+Queues a transcription job for a link, or for a file already fetched by
+`/download-video` (nothing is downloaded again). Returns immediately with a
 `job_id`. Poll `/status/<job_id>` for progress and results.
 
 #### Request
@@ -228,7 +229,8 @@ Queues a transcription job for a YouTube video. Returns immediately with a
 
 | Field        | Type    | Required | Default | Description                                    |
 |--------------|---------|----------|---------|------------------------------------------------|
-| `url`        | string  | yes      | -       | YouTube video URL.                             |
+| `url`        | string  | one of the two | - | Video or audio URL.                            |
+| `video_job_id` | string | one of the two | - | Finished `/download-video` job, video or sound only. `404` if unknown or expired, `409` if not finished. |
 | `language`   | string  | no       | `"auto"` | Language code or `"auto"`.                    |
 | `preprocess` | boolean | no       | `false` | Apply DSP noise reduction. Off by default: it can make the model drop punctuation and words. |
 | `diarize`    | boolean | no       | `false` | Enable speaker diarization (requires HF_TOKEN).|
@@ -447,10 +449,11 @@ or on failure:
 
 ---
 
-### 10. `POST /download-video` - Async full video download
+### 10. `POST /download-video` - Async video or sound-only download
 
 Downloads the complete video with yt-dlp. Separate streams are merged into MP4.
-Videos already in a single file may keep their original container. Progress is
+Videos already in a single file may keep their original container. With
+`"quality": "audio"`, only the sound is kept, as M4A (or MP3 when the source is MP3). Progress is
 exposed through `GET /status/<job_id>`.
 
 #### Request
@@ -460,7 +463,7 @@ exposed through `GET /status/<job_id>`.
 | Field     | Type   | Required | Default  | Description                                              |
 |-----------|--------|----------|----------|----------------------------------------------------------|
 | `url`     | string | yes      | -        | Any `http(s)://` URL supported by yt-dlp. Playlists are ignored (single video only). |
-| `quality` | string | no       | `"best"` | `"best"`, `"1080"`, `"720"` or `"480"` (maximum height). |
+| `quality` | string | no       | `"best"` | `"best"`, `"1080"`, `"720"`, `"480"`, `"240"` (light video) or `"audio"` (sound only). A number is the short side of the frame; the nearest larger size is taken when the site has none that small. |
 
 #### Response `200 OK`
 
@@ -478,6 +481,7 @@ Video jobs have `"kind": "video"` and use the statuses `queued`, `downloading`,
   "kind":            "video",
   "progress":        { "percent": 42.0, "speed": 3500000.0, "eta": 75, "stream": 1 },
   "video_available": true,
+  "audio_only":      false,
   "video_ext":       "mp4",
   "file_size_mb":    182.4
 }
@@ -601,7 +605,7 @@ Body (JSON), exactly one of `url` and `video_job_id`:
 | `clip_end`     | integer | -         | excerpt end, in seconds |
 
 Returns `{"job_id"}`. Errors: `400` invalid body, `404` video job unknown or
-expired, `409` video job of another kind or not finished, `429` queue full.
+expired, `409` video job of another kind, not finished or sound only, `429` queue full.
 
 The status has `"kind": "subtitles"`, goes through `queued`, `downloading` (link
 only), `reading`, then `done` or `error`. `processed_secs` and `duration_secs`

@@ -165,7 +165,9 @@ transcription_queue = Queue()
 worker_lock = threading.Lock()
 worker_started = False
 
-VIDEO_QUALITIES = {"best": None, "1080": 1080, "720": 720, "480": 480}
+VIDEO_QUALITIES = {"best": None, "1080": 1080, "720": 720, "480": 480, "240": 240}
+# Son seul : AAC tel quel quand le site en propose, MP3 garde, le reste converti en M4A.
+AUDIO_ONLY_FORMAT = ["-f", "ba[ext=m4a]/ba/b", "-x", "--audio-format", "mp3>mp3/m4a"]
 
 
 def _job_directory(job_id: str) -> Path:
@@ -1152,10 +1154,10 @@ _PROGRESS_TEMPLATE = (
 
 
 def _video_format_args(quality: str) -> list[str]:
+    # "res" compte sur le petit cote : un filtre sur la hauteur ne trouverait rien en 240 sur une video verticale.
     height = VIDEO_QUALITIES[quality]
-    cap = f"[height<={height}]" if height else ""
-    return ["-f", f"bv*{cap}+ba/b{cap}", "-S", "res,vcodec:h264,ext:mp4:m4a",
-            "--merge-output-format", "mp4"]
+    size = f"res:{height}" if height else "res"
+    return ["-f", "bv*+ba/b", "-S", f"{size},vcodec:h264,ext:mp4:m4a", "--merge-output-format", "mp4"]
 
 
 def _parse_progress(line: str) -> dict | None:
@@ -1258,13 +1260,18 @@ def _fetch_video(job_id: str, url: str, format_args: list[str],
 def run_video_download(job_id: str, url: str, quality: str) -> None:
     job = jobs[job_id]
     job["status"] = "downloading"
-    log(job_id, "Téléchargement des flux vidéo et audio.", "step")
-    video_path = _fetch_video(job_id, url, _video_format_args(quality))
+    if job["audio_only"]:
+        log(job_id, "Téléchargement du son seul.", "step")
+        video_path = _fetch_video(job_id, url, AUDIO_ONLY_FORMAT,
+                                  "Téléchargement du son impossible. Vérifiez l'URL ou la taille.")
+    else:
+        log(job_id, "Téléchargement des flux vidéo et audio.", "step")
+        video_path = _fetch_video(job_id, url, _video_format_args(quality))
     if video_path is None:
         return
     size = video_path.stat().st_size
     _video_files[job_id] = video_path
-    log(job_id, "Vidéo prête.", "success")
+    log(job_id, "Audio prêt." if job["audio_only"] else "Vidéo prête.", "success")
     job.update(
         status="done", video_available=True, video_ext=video_path.suffix.lstrip("."),
         file_size_mb=round(size / 1024 ** 2, 1),
@@ -1526,10 +1533,16 @@ def transcribe():
     try:
         data = _json_object()
         options = _read_options(data)
-        url = _read_url(data)
+        url, video_id = _read_media_source(data)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    return _start_job(run_transcription, (url, options), slots=transcription_slots)
+    if url:
+        return _start_job(run_transcription, (url, options), slots=transcription_slots)
+    video_job, video_path, refusal = _finished_download(video_id)
+    if refusal:
+        return refusal
+    return _start_job(run_transcription_from_file, (options,), slots=transcription_slots,
+                      job=_new_job(video_job["title"]), source_video=video_path)
 
 
 @app.route("/rediarize/<job_id>", methods=["POST"])
@@ -1651,13 +1664,13 @@ def download_video():
         data = _json_object()
         url = _read_url(data)
         quality = data.get("quality", "best")
-        if not isinstance(quality, str) or quality not in VIDEO_QUALITIES:
+        if not isinstance(quality, str) or quality not in (*VIDEO_QUALITIES, "audio"):
             raise ValueError("Qualité non supportée.")
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
     job = _new_job(kind="video")
-    job.update(progress=None, video_available=False)
+    job.update(progress=None, video_available=False, audio_only=quality == "audio")
     return _start_job(run_video_download, (url, quality), slots=video_slots, job=job)
 
 
@@ -1679,6 +1692,27 @@ def _read_job_id(value) -> str:
         raise ValueError("video_job_id invalide.") from None
 
 
+def _read_media_source(data) -> tuple[str | None, str | None]:
+    """Rend (url, None) ou (None, identifiant d'un telechargement) : l'un ou l'autre, jamais les deux."""
+    if "video_job_id" not in data:
+        return _read_url(data), None
+    if "url" in data:
+        raise ValueError("Donnez soit url, soit video_job_id.")
+    return None, _read_job_id(data["video_job_id"])
+
+
+def _finished_download(video_id: str):
+    """Rend (tache, fichier, None) pour un telechargement termine, sinon (None, None, reponse d'erreur)."""
+    with jobs_lock:
+        video_job = jobs.get(video_id)
+        path = _video_files.get(video_id)
+    if video_job is not None and (video_job["kind"] != "video" or video_job["status"] != "done"):
+        return None, None, (jsonify({"error": "Une vidéo téléchargée et terminée est nécessaire."}), 409)
+    if video_job is None or path is None or not path.is_file():
+        return None, None, (jsonify({"error": "Vidéo introuvable ou expirée."}), 404)
+    return video_job, path, None
+
+
 def _read_subtitle_options(data) -> dict:
     zone = data.get("zone", "ecran")
     if not isinstance(zone, str) or zone not in subtitles.ZONES:
@@ -1696,27 +1730,18 @@ def read_subtitles():
     try:
         data = _json_object()
         options = _read_subtitle_options(data)
-        if ("url" in data) == ("video_job_id" in data):
-            raise ValueError("Donnez soit url, soit video_job_id.")
-        if "url" in data:
-            url = _read_url(data)
-        else:
-            video_id = _read_job_id(data["video_job_id"])
+        url, video_id = _read_media_source(data)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
     job = _new_job(kind="subtitles")
-    if "url" in data:
+    if url:
         return _start_job(run_subtitles_from_url, (url, options), slots=transcription_slots, job=job)
-    with jobs_lock:
-        video_job = jobs.get(video_id)
-        video_path = _video_files.get(video_id)
-    if video_job is None:
-        return jsonify({"error": "Vidéo introuvable ou expirée."}), 404
-    if video_job["kind"] != "video" or video_job["status"] != "done":
-        return jsonify({"error": "Une vidéo téléchargée et terminée est nécessaire."}), 409
-    if video_path is None or not video_path.is_file():
-        return jsonify({"error": "Vidéo introuvable ou expirée."}), 404
+    video_job, video_path, refusal = _finished_download(video_id)
+    if refusal:
+        return refusal
+    if video_job.get("audio_only"):
+        return jsonify({"error": "Ce téléchargement ne contient que le son : aucun sous-titre à lire."}), 409
     job["title"] = video_job["title"]
     return _start_job(run_subtitles, (options,), slots=transcription_slots, job=job, source_video=video_path)
 
