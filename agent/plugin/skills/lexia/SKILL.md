@@ -104,5 +104,8 @@ cours : appelez `suivre` avec cette `tache`, autant de fois que nécessaire.
   bande la plus riche) peut être écartée avec le décor.
 - Une erreur sur un extrait donne la durée de la vidéo : corrigez `debut` ou
   `fin` d'après elle.
+- « Le site bloque pour l'instant les téléchargements » : n'insistez pas, chaque
+  nouvel essai peut prolonger le blocage. Proposez de réessayer plus tard, ou de
+  transcrire un fichier déjà présent sur ce PC.
 - Fichier local à transcrire : 512 Mio au plus ; au-delà, passez par un lien ou
   par la `tache` du téléchargement.

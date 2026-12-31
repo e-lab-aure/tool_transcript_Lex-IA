@@ -67,6 +67,13 @@ YTDLP_BIN = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
 YTDLP_ENV = {**os.environ, "PYTHONIOENCODING": "utf-8",
              "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")}
 FFMPEG_BIN = "ffmpeg"
+SITE_BLOCKED = ("Le site bloque pour l'instant les téléchargements depuis cet ordinateur, souvent après de nombreuses "
+                "demandes. Le lien n'est pas en cause : réessayez plus tard.")
+
+
+def _site_blocks(output: str) -> bool:
+    """Vrai si yt-dlp rapporte un controle anti-robot ou une limite de debit, et non un mauvais lien."""
+    return "not a bot" in output or "HTTP Error 429" in output
 
 
 def _installed_ytdlp_version() -> str | None:
@@ -1086,8 +1093,9 @@ def run_transcription(job_id, url, options) -> None:
                 env=YTDLP_ENV, encoding="utf-8", errors="replace", capture_output=True,
                 check=True, timeout=DOWNLOAD_TIMEOUT,
             )
-        except subprocess.CalledProcessError:
-            _fail_job(job_id, "Impossible de télécharger l'audio depuis cette URL.")
+        except subprocess.CalledProcessError as exc:
+            _fail_job(job_id, SITE_BLOCKED if _site_blocks(exc.stderr)
+                      else "Impossible de télécharger l'audio depuis cette URL.")
             return
         source = None
         for line in result.stdout.splitlines():
@@ -1239,6 +1247,8 @@ def _fetch_video(job_id: str, url: str, format_args: list[str],
                     stream += 1
                 elif line.startswith("[Merger]"):
                     job["status"] = "merging"
+                elif line.startswith("ERROR:") and _site_blocks(line):
+                    failure = SITE_BLOCKED
             proc.wait()
         except Exception:
             _stop_download(proc)
