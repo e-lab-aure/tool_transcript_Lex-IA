@@ -713,6 +713,28 @@ class SubtitleJobTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertIn("que le son", response.json["error"])
 
+    def failed_job(self, route, output):
+        """Tache lancee avec un faux yt-dlp qui ecrit output puis echoue."""
+        script = f"import sys; sys.stderr.buffer.write({output.encode()!r}); sys.exit(1)"
+        with patch.object(app, "YTDLP_BIN", [sys.executable, "-c", script]):
+            job_id = self.client.post(route, json={"url": "https://a.b/v"}).json["job_id"]
+            for _ in range(500):
+                status = self.client.get(f"/status/{job_id}").json
+                if status["status"] in ("done", "error"):
+                    return status
+                time.sleep(0.01)
+
+    def test_a_site_block_is_told_apart_from_a_bad_link(self):
+        blocks = ("ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot. Use --cookies",
+                  "ERROR: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests")
+        for route in ("/download-video", "/transcribe", "/read-subtitles"):
+            for output in blocks:
+                with self.subTest(route=route, output=output):
+                    self.assertEqual(self.failed_job(route, output)["error"], app.SITE_BLOCKED)
+            with self.subTest(route=route, output="autre"):
+                error = self.failed_job(route, "ERROR: [youtube] x: Video unavailable")["error"]
+                self.assertNotEqual(error, app.SITE_BLOCKED)
+
     def test_light_video_is_picked_by_the_short_side(self):
         # Un filtre height<=240 ne trouverait rien sur une video verticale.
         _, status, args = self.download("240")
